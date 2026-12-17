@@ -47,6 +47,7 @@ type Module struct {
 	certs   CertSource
 	waf     WAFProvider
 	auth    *authenticator
+	identitySSH *identity.SSHServers
 	runners map[string]*listenerRunner
 	errors  map[string]string
 	// realIP 为全部监听器共享的可信代理真实 IP 设置
@@ -292,6 +293,9 @@ func (m *Module) Start(ctx context.Context) error {
 			m.startLocked(l)
 		}
 	}
+	if err := m.startIdentitySSHLocked(); err != nil {
+		m.logs.Logger("").Errorf("Identity SSH start failed: %v", err)
+	}
 	return nil
 }
 
@@ -299,6 +303,7 @@ func (m *Module) Start(ctx context.Context) error {
 func (m *Module) Stop() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.stopIdentitySSHLocked()
 	for key := range m.runners {
 		m.stopLocked(key)
 	}
@@ -493,6 +498,7 @@ func (m *Module) viewLocked(l *Listener) any {
 // Routes 实现 module.Module。
 func (m *Module) Routes(r module.Router) {
 	m.registerIdentityRoutes(r)
+	m.registerIdentitySSHRoutes(r)
 	listeners := &crud.Collection[Listener]{
 		Mu:      &m.mu,
 		Items:   &m.cfg.Listeners,
