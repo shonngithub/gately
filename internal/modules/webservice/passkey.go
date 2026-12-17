@@ -276,6 +276,10 @@ type pubKeyCred struct {
 
 // handlePasskey 分发认证保留路径下 /passkey 开头的请求：管理页面与登录、注册接口。
 func (a *authenticator) handlePasskey(w http.ResponseWriter, r *http.Request, s Site, ip string) {
+	if s.IdentityPasskey && (r.TLS == nil || (r.Method == http.MethodPost && !strictPasskeyOrigin(r))) {
+		http.Error(w, "HTTPS and exact origin required", http.StatusForbidden)
+		return
+	}
 	if !a.passkeyOn.Load() || !s.SharedUsers || !passkeyHostAllowed(r, s) {
 		http.NotFound(w, r)
 		return
@@ -372,7 +376,14 @@ func (a *authenticator) passkeyLoginFinish(w http.ResponseWriter, r *http.Reques
 		pkError(w, r, http.StatusUnauthorized, "Passkey 验证失败，请重试或改用密码登录")
 		return
 	}
-	a.issueSharedSession(w, r, s, u)
+	if s.IdentityPasskey {
+		if !a.issueIdentityPasskey(w, r, s, u, cred) {
+			pkError(w, r, http.StatusForbidden, "Device authorization required")
+			return
+		}
+	} else {
+		a.issueSharedSession(w, r, s, u)
+	}
 	a.passkeyEvent(fmt.Sprintf("共享用户 %s 使用 Passkey 从 %s 登录", u.Name, ip))
 	pkJSON(w, map[string]string{"next": safeNext(req.Next)})
 }

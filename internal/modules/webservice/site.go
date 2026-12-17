@@ -1226,6 +1226,9 @@ func (h *siteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // accessCheck 执行站点的访问控制：封禁、IP 名单、国家过滤与限流。不通过时已写出 403 或 429（开启拒绝时断开连接则直接断开）并返回 false；
 // 通过时返回的 release 需在请求结束后调用，以释放限流的并发计数。签发者域名上的 OIDC 协议路径同样经过这里。
 func (h *siteHandler) accessCheck(w http.ResponseWriter, r *http.Request) (release func(), ok bool) {
+	if h.site.IdentityPasskey && !h.identityPasskeyAccess(w, r) {
+		return func() {}, false
+	}
 	client := clientAddr(r)
 	noop := func() {}
 	if h.auth.banned(client.Addr()) {
@@ -1300,6 +1303,10 @@ func adminTag(admin, deny string) string {
 
 // serveInner 处理跨域、认证并交给站点处理器。
 func (h *siteHandler) serveInner(rec http.ResponseWriter, r *http.Request) {
+	if h.site.IdentityPasskey && identityAuthPath(r.URL.Path) {
+		h.auth.handleLogin(rec, r, h.site, clientAddr(r).Addr().String())
+		return
+	}
 	// 管理员经本站点访问后台时，向单点登录域签发后台登录免认证的桥接凭据（见 adminpass.go）
 	h.auth.issueAdminBridge(rec, r)
 	if h.site.CORS {
@@ -1434,6 +1441,9 @@ func (h *siteHandler) corsAllowed(origin string) bool {
 // restrictsVisitors 判断站点是否只对特定访客开放内容：Gately 自己的认证（基本认证、网页认证）、转发认证、
 // 交给后端 Gately 认证（转发登录 Cookie、信任后端认证标记）、IP 白名单（站点或路径规则）与敲门准入。
 func (s Site) restrictsVisitors() bool {
+	if s.IdentityPasskey {
+		return true
+	}
 	if s.BasicAuth || s.WebAuth || s.ForwardAuth.URL != "" || s.PassAuthCookies || s.TrustBackendAuth {
 		return true
 	}

@@ -26,6 +26,7 @@ import (
 	"github.com/wangwanjie/gately/internal/fwopen"
 	"github.com/wangwanjie/gately/internal/geoip"
 	"github.com/wangwanjie/gately/internal/httpx"
+	"github.com/wangwanjie/gately/internal/identity"
 	"github.com/wangwanjie/gately/internal/logbuf"
 	"github.com/wangwanjie/gately/internal/mdns"
 	"github.com/wangwanjie/gately/internal/module"
@@ -38,16 +39,17 @@ const ID = "webservice"
 
 // Module 是 Web 服务模块。
 type Module struct {
-	mu      sync.Mutex
-	store   *config.Store
-	logs    *logbuf.Buffer
-	cfg     fileConfig
-	ctx     context.Context
-	certs   CertSource
-	waf     WAFProvider
-	auth    *authenticator
-	runners map[string]*listenerRunner
-	errors  map[string]string
+	mu          sync.Mutex
+	store       *config.Store
+	logs        *logbuf.Buffer
+	cfg         fileConfig
+	ctx         context.Context
+	certs       CertSource
+	waf         WAFProvider
+	auth        *authenticator
+	identitySSH *identity.SSHServers
+	runners     map[string]*listenerRunner
+	errors      map[string]string
 	// realIP 为全部监听器共享的可信代理真实 IP 设置
 	realIP *realIPSource
 	// ipListStates 为订阅 IP 列表的运行状态
@@ -129,6 +131,11 @@ func (m *Module) Init(env module.Env) error {
 		}
 	}
 	m.auth = newAuthenticator(m.cfg.Settings.AuthSecret)
+	registry, err := identity.OpenRegistry(m.store)
+	if err != nil {
+		return fmt.Errorf("identity policy: %w", err)
+	}
+	m.auth.identityRegistry = registry
 	m.auth.setBanSeconds(m.cfg.Settings.AutoBanSeconds)
 	m.applyOAuthLocked()
 	if m.certs != nil {
@@ -286,6 +293,9 @@ func (m *Module) Start(ctx context.Context) error {
 			m.startLocked(l)
 		}
 	}
+	if err := m.startIdentitySSHLocked(); err != nil {
+		m.logs.Logger("").Errorf("Identity SSH start failed: %v", err)
+	}
 	return nil
 }
 
@@ -293,6 +303,7 @@ func (m *Module) Start(ctx context.Context) error {
 func (m *Module) Stop() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.stopIdentitySSHLocked()
 	for key := range m.runners {
 		m.stopLocked(key)
 	}
@@ -486,6 +497,8 @@ func (m *Module) viewLocked(l *Listener) any {
 
 // Routes 实现 module.Module。
 func (m *Module) Routes(r module.Router) {
+	m.registerIdentityRoutes(r)
+	m.registerIdentitySSHRoutes(r)
 	listeners := &crud.Collection[Listener]{
 		Mu:      &m.mu,
 		Items:   &m.cfg.Listeners,
@@ -789,6 +802,14 @@ func (m *Module) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		m.restartLocked(l.Key)
+	}
+	if old.Enable != s.Enable {
+		m.stopIdentitySSHLocked()
+		if s.Enable {
+			if err := m.startIdentitySSHLocked(); err != nil {
+				m.logs.Logger("").Errorf("Identity SSH start failed: %v", err)
+			}
+		}
 	}
 	// 停用或启用 Web 服务时同步撤销或恢复面板链接的局域网广播
 	m.syncPanelMDNSLocked()
