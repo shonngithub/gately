@@ -240,6 +240,8 @@ type Listener struct {
 	ListenIP string `json:"listenIp"`
 	Port     int    `json:"port"`
 	TLS      bool   `json:"tls"`
+	// IdentityClientCA enables certificate-based access for every site on this listener.
+	IdentityClientCA string `json:"identityClientCa,omitempty"`
 	// MinTLS 为 1.0 / 1.1 / 1.2 / 1.3
 	MinTLS string `json:"minTls"`
 	// HTTP3 在同一端口号的 UDP 上同时提供 HTTP/3（QUIC），需要开启 HTTPS
@@ -413,6 +415,9 @@ func (l *Listener) Validate() error {
 	}
 	if l.Port < 1 || l.Port > 65535 {
 		return errors.New("监听端口无效")
+	}
+	if err := l.validateIdentityTLS(); err != nil {
+		return err
 	}
 	if l.HTTP3 && !l.TLS {
 		return errors.New("HTTP/3 需要同时开启 HTTPS")

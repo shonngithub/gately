@@ -1,0 +1,89 @@
+package webservice
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"net/http"
+
+	"github.com/wangwanjie/gately/internal/httpx"
+	"github.com/wangwanjie/gately/internal/identity"
+	"github.com/wangwanjie/gately/internal/module"
+)
+
+func (l Listener) validateIdentityTLS() error {
+	if l.IdentityClientCA == "" {
+		return nil
+	}
+	// Dedicated TLS listener only. Do not allow alternate plaintext paths,
+	// TLS termination at an upstream proxy, or an untested QUIC path.
+	if !l.TLS || l.HTTP3 || l.PlainHTTP != "" || l.HTTPPort != 0 {
+		return errors.New("identity mTLS requires a dedicated HTTPS listener without HTTP/3 or plaintext ports")
+	}
+	if l.MinTLS != "" && l.MinTLS != "1.2" && l.MinTLS != "1.3" {
+		return errors.New("identity mTLS requires TLS 1.2 or newer")
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM([]byte(l.IdentityClientCA)) {
+		return errors.New("invalid identity client CA PEM")
+	}
+	return nil
+}
+
+func (l *listenerRunner) configureIdentityTLS(cfg *tls.Config) error {
+	if l.cfg.IdentityClientCA == "" {
+		return nil
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM([]byte(l.cfg.IdentityClientCA)) {
+		return errors.New("invalid identity client CA PEM")
+	}
+	cfg.ClientCAs = pool
+	cfg.ClientAuth = tls.RequireAndVerifyClientCert
+	// Require a new authenticated handshake instead of accepting resumed sessions.
+	cfg.SessionTicketsDisabled = true
+	return nil
+}
+
+func (l *listenerRunner) identityHandler() (http.Handler, error) {
+	if l.cfg.IdentityClientCA == "" {
+		return l, nil
+	}
+	if l.auth == nil || l.auth.identityRegistry == nil || l.cfg.Key == "" {
+		return nil, errors.New("identity registry or listener key unavailable")
+	}
+	return identity.RequireMTLS(l.auth.identityRegistry.Snapshot, "listener:"+l.cfg.Key, l), nil
+}
+
+// Routes run under the existing authenticated module router.
+// Policy is managed by authorized Web service administrators; no private keys
+// or passwords are accepted by this endpoint.
+func (m *Module) registerIdentityRoutes(r module.Router) {
+	r.HandleFunc("GET /identity/policy", func(w http.ResponseWriter, req *http.Request) {
+		if m.auth == nil || m.auth.identityRegistry == nil {
+			http.Error(w, "Identity unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		httpx.OK(w, m.auth.identityRegistry.Snapshot())
+	})
+	r.HandleFunc("PUT /identity/policy", func(w http.ResponseWriter, req *http.Request) {
+		if m.auth == nil || m.auth.identityRegistry == nil {
+			http.Error(w, "Identity unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var policy identity.Policy
+		if err := httpx.ReadJSON(req, &policy); err != nil {
+			http.Error(w, "Invalid policy", http.StatusBadRequest)
+			return
+		}
+		if err := policy.Validate(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := m.auth.identityRegistry.Replace(policy); err != nil {
+			http.Error(w, "Policy save failed", http.StatusInternalServerError)
+			return
+		}
+		httpx.OK(w, m.auth.identityRegistry.Snapshot())
+	})
+}

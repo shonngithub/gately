@@ -26,6 +26,7 @@ import (
 	"github.com/wangwanjie/gately/internal/fwopen"
 	"github.com/wangwanjie/gately/internal/geoip"
 	"github.com/wangwanjie/gately/internal/httpx"
+	"github.com/wangwanjie/gately/internal/identity"
 	"github.com/wangwanjie/gately/internal/logbuf"
 	"github.com/wangwanjie/gately/internal/mdns"
 	"github.com/wangwanjie/gately/internal/module"
@@ -129,6 +130,11 @@ func (m *Module) Init(env module.Env) error {
 		}
 	}
 	m.auth = newAuthenticator(m.cfg.Settings.AuthSecret)
+	registry, err := identity.OpenRegistry(m.store)
+	if err != nil {
+		return fmt.Errorf("identity policy: %w", err)
+	}
+	m.auth.identityRegistry = registry
 	m.auth.setBanSeconds(m.cfg.Settings.AutoBanSeconds)
 	m.applyOAuthLocked()
 	if m.certs != nil {
@@ -486,6 +492,7 @@ func (m *Module) viewLocked(l *Listener) any {
 
 // Routes 实现 module.Module。
 func (m *Module) Routes(r module.Router) {
+	m.registerIdentityRoutes(r)
 	listeners := &crud.Collection[Listener]{
 		Mu:      &m.mu,
 		Items:   &m.cfg.Listeners,

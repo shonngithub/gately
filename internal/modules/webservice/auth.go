@@ -18,6 +18,7 @@ import (
 
 	"github.com/wangwanjie/gately/internal/banlist"
 	"github.com/wangwanjie/gately/internal/fileusers"
+	"github.com/wangwanjie/gately/internal/identity"
 	"github.com/wangwanjie/gately/internal/i18n"
 	"github.com/wangwanjie/gately/internal/thirdauth"
 	"github.com/wangwanjie/gately/internal/visitors"
@@ -35,6 +36,7 @@ const (
 
 // authenticator 处理站点的基本认证与网页认证（登录页 + 签名 Cookie）。
 type authenticator struct {
+	identityRegistry *identity.Registry
 	secret []byte
 	mu     sync.Mutex
 	fails  map[string]*failCount

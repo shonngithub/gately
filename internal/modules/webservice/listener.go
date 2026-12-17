@@ -475,7 +475,7 @@ func (t *siteTable) retire(next *siteTable) {
 func sameSocket(a, b Listener) bool {
 	return a.Network == b.Network && a.ListenIP == b.ListenIP && a.Port == b.Port && a.TLS == b.TLS &&
 		a.PlainHTTP == b.PlainHTTP && a.MinTLS == b.MinTLS && a.HTTP3 == b.HTTP3 && a.AcceptProxyProtocol == b.AcceptProxyProtocol &&
-		a.HTTPPort == b.HTTPPort && a.HTTPPortMode == b.HTTPPortMode
+		a.HTTPPort == b.HTTPPort && a.HTTPPortMode == b.HTTPPortMode && a.IdentityClientCA == b.IdentityClientCA
 }
 
 // reload 在不关闭监听的情况下替换站点表：新请求立即使用新配置，已建立的连接（含 WebSocket）保持不断。
@@ -496,6 +496,13 @@ func (l *listenerRunner) reload(cfg Listener, waf WAFProvider) error {
 
 // start 开始监听。trusted 为可信的 PROXY 协议来源。
 func (l *listenerRunner) start(certs CertSource, trusted []string) (err error) {
+	if err := l.cfg.validateIdentityTLS(); err != nil {
+		return err
+	}
+	handler, err := l.identityHandler()
+	if err != nil {
+		return err
+	}
 	addr := net.JoinHostPort(l.cfg.ListenIP, strconv.Itoa(l.cfg.Port))
 	ln, err := net.Listen(l.cfg.Network, addr)
 	if err != nil {
@@ -523,7 +530,7 @@ func (l *listenerRunner) start(certs CertSource, trusted []string) (err error) {
 	httpPortCtx := context.WithValue(baseCtx, ctxKeyHTTPPort{}, true)
 	var httpLn net.Listener
 	l.srv = &http.Server{
-		Handler: l,
+		Handler: handler,
 		BaseContext: func(ln net.Listener) context.Context {
 			if httpLn != nil && ln == httpLn {
 				return httpPortCtx
@@ -558,6 +565,10 @@ func (l *listenerRunner) start(certs CertSource, trusted []string) (err error) {
 		}
 		l.setECH(l.cfg.echOf())
 		l.srv.TLSConfig = &tls.Config{GetCertificate: certs.GetCertificate, MinVersion: min, NextProtos: []string{"h2", "http/1.1"}, GetEncryptedClientHelloKeys: l.echKeysFor}
+		if err := l.configureIdentityTLS(l.srv.TLSConfig); err != nil {
+			ln.Close()
+			return err
+		}
 		if l.cfg.PlainHTTP != "" {
 			// 同一端口同时接受 HTTPS 与明文 HTTP，按连接的第一个字节区分
 			wrapTLS = func(x net.Listener) net.Listener { return newSniffListener(x, l.srv.TLSConfig) }
