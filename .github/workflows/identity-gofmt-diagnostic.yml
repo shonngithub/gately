@@ -1,0 +1,28 @@
+name: Identity gofmt diagnostic
+on:
+  push:
+    branches: [feature/identity-gofmt-diagnostic]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Report gofmt output
+        run: |
+          python3 - <<'PY'
+          import subprocess,base64
+          paths=subprocess.check_output(["gofmt","-l","."],text=True).splitlines()
+          print("GOFMT_FILES "+" ".join(paths),flush=True)
+          for path in paths:
+              raw=subprocess.check_output(["gofmt",path])
+              enc=base64.b64encode(raw).decode()
+              chunks=[enc[i:i+2048] for i in range(0,len(enc),2048)]
+              for i,part in enumerate(chunks):
+                  print(f"GOFMT {path} {i}/{len(chunks)} {part}",flush=True)
+          PY
