@@ -12,6 +12,9 @@ import (
 )
 
 func (l Listener) validateIdentityTLS() error {
+	if err := l.validateIdentityWeb(); err != nil {
+		return err
+	}
 	if l.IdentityClientCA == "" {
 		return nil
 	}

@@ -120,6 +120,7 @@ type Site struct {
 	// 提交掩码或留空表示沿用原密码（见 siteusers.go）；旧版本保存的明文照常可比较
 	BasicAuth bool     `json:"basicAuth"`
 	WebAuth   bool     `json:"webAuth"`
+	IdentityPasskey bool `json:"identityPasskey,omitempty"`
 	Users     []string `json:"users"`
 	// SharedUsers 为 true 时网页认证与基本认证也接受全局设置中的共享用户（支持 TOTP 与跨站单点登录）
 	SharedUsers bool `json:"sharedUsers"`
@@ -415,6 +416,9 @@ func (l *Listener) Validate() error {
 	}
 	if l.Port < 1 || l.Port > 65535 {
 		return errors.New("监听端口无效")
+	}
+	if err := l.validateIdentityWeb(); err != nil {
+		return err
 	}
 	if err := l.validateIdentityTLS(); err != nil {
 		return err

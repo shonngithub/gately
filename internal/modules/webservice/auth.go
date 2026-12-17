@@ -345,6 +345,7 @@ type siteSession struct {
 	Aliases []string `json:"a,omitempty"`
 	// Shared 表示共享认证用户的会话（Cred 为共享用户凭据指纹，Scope 为 sso 时跨站有效）
 	Shared bool `json:"sh,omitempty"`
+	PasskeyID string `json:"pk,omitempty"`
 }
 
 // credVersion 返回用户当前凭据的指纹（HMAC，Cookie 中不暴露密码哈希）。
@@ -733,6 +734,14 @@ func (a *authenticator) handleLogin(w http.ResponseWriter, r *http.Request, s Si
 		"HasPassword": len(s.Users) > 0 || s.SharedUsers, "Providers": a.siteProviders(s), "StartURL": oauthStart,
 		// 从验证码对话框返回时带回用户名，免得重新输入
 		"Username": r.URL.Query().Get("u"),
+	}
+	if s.IdentityPasskey {
+		data["HasPassword"] = false
+		delete(data, "Providers")
+		if r.Method == http.MethodPost {
+			http.Error(w, "Passkey required", http.StatusUnauthorized)
+			return
+		}
 	}
 	if authKind, _ := a.selfServiceKinds(s); authKind {
 		data["PasswordURL"] = base + passwordSuffix
