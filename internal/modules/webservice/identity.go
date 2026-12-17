@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/wangwanjie/gately/internal/httpx"
 	"github.com/wangwanjie/gately/internal/identity"
@@ -87,6 +88,40 @@ func (m *Module) registerIdentityRoutes(r module.Router) {
 			http.Error(w, "Policy save failed", http.StatusInternalServerError)
 			return
 		}
+		m.logs.Logger("").Infof("Identity policy updated")
 		httpx.OK(w, m.auth.identityRegistry.Snapshot())
+	})
+	r.HandleFunc("POST /identity/ca", func(w http.ResponseWriter, req *http.Request) {
+		if m.auth == nil || m.auth.identityRegistry == nil {
+			http.Error(w, "Identity unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		cert, err := m.auth.identityRegistry.ClientCA()
+		if err != nil {
+			http.Error(w, "CA unavailable", http.StatusInternalServerError)
+			return
+		}
+		httpx.OK(w, map[string]string{"certificate": cert})
+	})
+	r.HandleFunc("POST /identity/certificates", func(w http.ResponseWriter, req *http.Request) {
+		if m.auth == nil || m.auth.identityRegistry == nil {
+			http.Error(w, "Identity unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var input struct {
+			DeviceID string `json:"deviceId"`
+			CSR string `json:"csr"`
+		}
+		if err := httpx.ReadJSON(req, &input); err != nil {
+			http.Error(w, "Invalid CSR request", http.StatusBadRequest)
+			return
+		}
+		result, err := m.auth.identityRegistry.IssueClientCertificate(input.DeviceID, input.CSR, time.Now())
+		if err != nil {
+			http.Error(w, "Certificate enrollment rejected", http.StatusBadRequest)
+			return
+		}
+		m.logs.Logger("").Infof("Identity client certificate enrolled: %s", result.ID)
+		httpx.OK(w, result)
 	})
 }

@@ -417,9 +417,6 @@ func (l *Listener) Validate() error {
 	if l.Port < 1 || l.Port > 65535 {
 		return errors.New("监听端口无效")
 	}
-	if err := l.validateIdentityWeb(); err != nil {
-		return err
-	}
 	if err := l.validateIdentityTLS(); err != nil {
 		return err
 	}

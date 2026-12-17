@@ -37,6 +37,9 @@ func OpenRegistry(store Storage) (*Registry, error) {
 	if _, err := store.Load(storageName, &r.policy); err != nil {
 		return nil, err
 	}
+	if err := r.policy.Validate(); err != nil {
+		return nil, err
+	}
 	return r, nil
 }
 
@@ -53,6 +56,9 @@ func (r *Registry) Replace(p Policy) error {
 }
 
 func (r *Registry) saveLocked(p Policy) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
 	if err := r.store.Save(storageName, p); err != nil {
 		return err
 	}
