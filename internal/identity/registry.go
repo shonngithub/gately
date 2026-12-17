@@ -16,17 +16,17 @@ const storageName = "identity-policy"
 // Registry serializes changes and publishes only successfully persisted policy
 // snapshots. Callers must not mutate snapshots concurrently with Replace.
 type Registry struct {
-	mu sync.RWMutex
-	store Storage
+	mu     sync.RWMutex
+	store  Storage
 	policy Policy
 }
 
 func clonePolicy(p Policy) Policy {
 	return Policy{
-		Revision: p.Revision,
-		Devices: append([]Device(nil), p.Devices...),
+		Revision:    p.Revision,
+		Devices:     append([]Device(nil), p.Devices...),
 		Credentials: append([]Credential(nil), p.Credentials...),
-		Grants: append([]Grant(nil), p.Grants...),
+		Grants:      append([]Grant(nil), p.Grants...),
 	}
 }
 

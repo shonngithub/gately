@@ -18,8 +18,8 @@ import (
 
 	"github.com/wangwanjie/gately/internal/banlist"
 	"github.com/wangwanjie/gately/internal/fileusers"
-	"github.com/wangwanjie/gately/internal/identity"
 	"github.com/wangwanjie/gately/internal/i18n"
+	"github.com/wangwanjie/gately/internal/identity"
 	"github.com/wangwanjie/gately/internal/thirdauth"
 	"github.com/wangwanjie/gately/internal/visitors"
 	"github.com/wangwanjie/gately/internal/webauthn"
@@ -37,9 +37,9 @@ const (
 // authenticator 处理站点的基本认证与网页认证（登录页 + 签名 Cookie）。
 type authenticator struct {
 	identityRegistry *identity.Registry
-	secret []byte
-	mu     sync.Mutex
-	fails  map[string]*failCount
+	secret           []byte
+	mu               sync.Mutex
+	fails            map[string]*failCount
 	// lastFailSweep 为最近一次清理过期失败记录的时间
 	lastFailSweep time.Time
 	// used 记录已使用的一次性令牌（OAuth state 与票据）及其过期时间
@@ -344,7 +344,7 @@ type siteSession struct {
 	// Aliases 为第三方登录身份的其他标识，校验允许列表时与 User 一起匹配
 	Aliases []string `json:"a,omitempty"`
 	// Shared 表示共享认证用户的会话（Cred 为共享用户凭据指纹，Scope 为 sso 时跨站有效）
-	Shared bool `json:"sh,omitempty"`
+	Shared    bool   `json:"sh,omitempty"`
 	PasskeyID string `json:"pk,omitempty"`
 }
 

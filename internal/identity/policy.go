@@ -13,47 +13,47 @@ type Method string
 
 const (
 	WebAuthn Method = "webauthn"
-	MTLS Method = "mtls"
-	SSH Method = "ssh"
+	MTLS     Method = "mtls"
+	SSH      Method = "ssh"
 )
 
 var ErrDenied = errors.New("identity authorization denied")
 var ErrConflict = errors.New("identity policy has changed; reload before saving")
 
 type Device struct {
-	Name string `json:"name,omitempty"`
-	ID string `json:"id"`
-	Owner string `json:"owner"`
-	Revoked bool `json:"revoked"`
+	Name    string `json:"name,omitempty"`
+	ID      string `json:"id"`
+	Owner   string `json:"owner"`
+	Revoked bool   `json:"revoked"`
 }
 
 type Credential struct {
-	ID string `json:"id"`
-	DeviceID string `json:"deviceId"`
-	Method Method `json:"method"`
-	Revoked bool `json:"revoked"`
+	ID        string    `json:"id"`
+	DeviceID  string    `json:"deviceId"`
+	Method    Method    `json:"method"`
+	Revoked   bool      `json:"revoked"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 type Grant struct {
-	DeviceID string `json:"deviceId"`
-	ServiceID string `json:"serviceId"`
-	Method Method `json:"method"`
+	DeviceID  string    `json:"deviceId"`
+	ServiceID string    `json:"serviceId"`
+	Method    Method    `json:"method"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 type Policy struct {
-	Revision uint64 `json:"revision"`
-	Devices []Device `json:"devices"`
+	Revision    uint64       `json:"revision"`
+	Devices     []Device     `json:"devices"`
 	Credentials []Credential `json:"credentials"`
-	Grants []Grant `json:"grants"`
+	Grants      []Grant      `json:"grants"`
 }
 
 type Principal struct {
-	DeviceID string
-	Owner string
+	DeviceID     string
+	Owner        string
 	CredentialID string
-	Method Method
+	Method       Method
 }
 
 func validMethod(m Method) bool {

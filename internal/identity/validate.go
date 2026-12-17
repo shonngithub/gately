@@ -15,7 +15,7 @@ func (p Policy) Validate() error {
 	}
 	type key struct {
 		method Method
-		id string
+		id     string
 	}
 	credentials := make(map[key]bool, len(p.Credentials))
 	for _, c := range p.Credentials {

@@ -28,9 +28,9 @@ func TestIdentityPasskeyRejectsLegacyCookieAndRevocation(t *testing.T) {
 	a.shared.set([]AuthUser{u}, nil)
 	s := Site{Key: "site", scope: "listener/site", Domains: []string{"example.test"}, WebAuth: true, SharedUsers: true, IdentityPasskey: true}
 	if err := reg.Replace(identity.Policy{
-		Devices: []identity.Device{{ID: "pc", Owner: u.ID}},
+		Devices:     []identity.Device{{ID: "pc", Owner: u.ID}},
 		Credentials: []identity.Credential{{ID: "key-id", DeviceID: "pc", Method: identity.WebAuthn}},
-		Grants: []identity.Grant{{DeviceID: "pc", ServiceID: "site:listener/site", Method: identity.WebAuthn, ExpiresAt: time.Now().Add(time.Hour)}},
+		Grants:      []identity.Grant{{DeviceID: "pc", ServiceID: "site:listener/site", Method: identity.WebAuthn, ExpiresAt: time.Now().Add(time.Hour)}},
 	}); err != nil {
 		t.Fatal(err)
 	}

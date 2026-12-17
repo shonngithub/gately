@@ -118,10 +118,10 @@ type Site struct {
 
 	// 认证：Users 每项为 用户名:密码（密码可为 bcrypt 哈希）。保存时明文转为 bcrypt 哈希，接口输出时密码为掩码，
 	// 提交掩码或留空表示沿用原密码（见 siteusers.go）；旧版本保存的明文照常可比较
-	BasicAuth bool     `json:"basicAuth"`
-	WebAuth   bool     `json:"webAuth"`
-	IdentityPasskey bool `json:"identityPasskey,omitempty"`
-	Users     []string `json:"users"`
+	BasicAuth       bool     `json:"basicAuth"`
+	WebAuth         bool     `json:"webAuth"`
+	IdentityPasskey bool     `json:"identityPasskey,omitempty"`
+	Users           []string `json:"users"`
 	// SharedUsers 为 true 时网页认证与基本认证也接受全局设置中的共享用户（支持 TOTP 与跨站单点登录）
 	SharedUsers bool `json:"sharedUsers"`
 	// OAuthUsers 为允许通过第三方登录访问的身份，格式 提供方key:标识（用户名、邮箱、稳定 ID 均可，行尾可用 " #" 加备注），提供方key:* 表示该提供方任意用户

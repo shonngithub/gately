@@ -72,7 +72,9 @@ func (m *Module) registerIdentitySSHRoutes(r module.Router) {
 		httpx.OK(w, cfg)
 	})
 	r.HandleFunc("POST /identity/ssh/fingerprint", func(w http.ResponseWriter, req *http.Request) {
-		var input struct { PublicKey string `json:"publicKey"` }
+		var input struct {
+			PublicKey string `json:"publicKey"`
+		}
 		if err := httpx.ReadJSON(req, &input); err != nil {
 			http.Error(w, "Invalid public key", http.StatusBadRequest)
 			return

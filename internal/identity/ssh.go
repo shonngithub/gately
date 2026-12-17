@@ -29,19 +29,19 @@ type SSHConfig struct {
 }
 
 type SSHService struct {
-	ID string `json:"id"`
-	ListenAddress string `json:"listenAddress"`
-	TargetAddress string `json:"targetAddress"`
-	BackendHostKey string `json:"backendHostKey"`
-	MaxConnections int `json:"maxConnections"`
-	Accounts []SSHAccount `json:"accounts"`
+	ID             string       `json:"id"`
+	ListenAddress  string       `json:"listenAddress"`
+	TargetAddress  string       `json:"targetAddress"`
+	BackendHostKey string       `json:"backendHostKey"`
+	MaxConnections int          `json:"maxConnections"`
+	Accounts       []SSHAccount `json:"accounts"`
 }
 
 type SSHAccount struct {
-	DeviceID string `json:"deviceId"`
-	LoginUser string `json:"loginUser"`
-	BackendUser string `json:"backendUser"`
-	BackendKeyFile string `json:"backendKeyFile"`
+	DeviceID        string   `json:"deviceId"`
+	LoginUser       string   `json:"loginUser"`
+	BackendUser     string   `json:"backendUser"`
+	BackendKeyFile  string   `json:"backendKeyFile"`
 	AllowedCommands []string `json:"allowedCommands"`
 }
 
@@ -109,7 +109,9 @@ func (c SSHConfig) Validate() error {
 func (r *Registry) sshHostSigner() (ssh.Signer, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var stored struct { PrivateKey string `json:"privateKey"` }
+	var stored struct {
+		PrivateKey string `json:"privateKey"`
+	}
 	found, err := r.store.Load(sshHostStorage, &stored)
 	if err != nil {
 		return nil, err
@@ -146,16 +148,16 @@ type sshAccount struct {
 
 type sshService struct {
 	SSHService
-	hostKey ssh.PublicKey
+	hostKey  ssh.PublicKey
 	accounts map[[2]string]sshAccount
 	listener net.Listener
-	slots chan struct{}
+	slots    chan struct{}
 }
 
 type SSHServers struct {
-	cancel context.CancelFunc
-	services []*sshService
-	wg sync.WaitGroup
+	cancel    context.CancelFunc
+	services  []*sshService
+	wg        sync.WaitGroup
 	closeOnce sync.Once
 }
 
@@ -376,7 +378,7 @@ func (s *sshService) dial(ctx context.Context, account sshAccount) (*ssh.Client,
 	cleanup := func() { stop(); raw.Close() }
 	_ = raw.SetDeadline(time.Now().Add(15 * time.Second))
 	conf := &ssh.ClientConfig{User: account.BackendUser,
-		Auth: []ssh.AuthMethod{ssh.PublicKeys(account.signer)},
+		Auth:            []ssh.AuthMethod{ssh.PublicKeys(account.signer)},
 		HostKeyCallback: ssh.FixedHostKey(s.hostKey)}
 	conn, chans, reqs, err := ssh.NewClientConn(raw, s.TargetAddress, conf)
 	if err != nil {
@@ -404,7 +406,7 @@ func (s *sshService) exec(ctx context.Context, r *Registry, id string, principal
 			}
 			switch req.Type {
 			case "env":
-				var env struct { Name, Value string }
+				var env struct{ Name, Value string }
 				valid := ssh.Unmarshal(req.Payload, &env) == nil && env.Name == "GIT_PROTOCOL" &&
 					(env.Value == "version=1" || env.Value == "version=2")
 				if valid {
@@ -412,7 +414,7 @@ func (s *sshService) exec(ctx context.Context, r *Registry, id string, principal
 				}
 				_ = req.Reply(valid, nil)
 			case "exec":
-				var payload struct { Command string }
+				var payload struct{ Command string }
 				p, err := s.principal(r, id)
 				if err != nil || p.DeviceID != principal.DeviceID || p.Owner != principal.Owner ||
 					ssh.Unmarshal(req.Payload, &payload) != nil || !slices.Contains(account.AllowedCommands, payload.Command) {
@@ -452,7 +454,7 @@ func (s *sshService) exec(ctx context.Context, r *Registry, id string, principal
 						code = exit.ExitStatus()
 					}
 				}
-				_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct { Status uint32 }{uint32(code)}))
+				_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{uint32(code)}))
 				_ = ch.CloseWrite()
 				log("exec completed for device " + principal.DeviceID)
 				return

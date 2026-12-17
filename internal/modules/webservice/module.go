@@ -39,17 +39,17 @@ const ID = "webservice"
 
 // Module 是 Web 服务模块。
 type Module struct {
-	mu      sync.Mutex
-	store   *config.Store
-	logs    *logbuf.Buffer
-	cfg     fileConfig
-	ctx     context.Context
-	certs   CertSource
-	waf     WAFProvider
-	auth    *authenticator
+	mu          sync.Mutex
+	store       *config.Store
+	logs        *logbuf.Buffer
+	cfg         fileConfig
+	ctx         context.Context
+	certs       CertSource
+	waf         WAFProvider
+	auth        *authenticator
 	identitySSH *identity.SSHServers
-	runners map[string]*listenerRunner
-	errors  map[string]string
+	runners     map[string]*listenerRunner
+	errors      map[string]string
 	// realIP 为全部监听器共享的可信代理真实 IP 设置
 	realIP *realIPSource
 	// ipListStates 为订阅 IP 列表的运行状态

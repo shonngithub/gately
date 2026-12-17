@@ -17,7 +17,7 @@ import (
 )
 
 type memoryStore struct {
-	mu sync.Mutex
+	mu   sync.Mutex
 	data map[string][]byte
 	fail bool
 }
@@ -103,7 +103,7 @@ func TestMTLSHandshakeAndRevocation(t *testing.T) {
 	now := time.Now()
 	p := Policy{
 		Devices: []Device{{ID: "pc", Owner: "a"}, {ID: "other", Owner: "b"}},
-		Grants: []Grant{{DeviceID: "pc", Method: MTLS, ServiceID: "listener:git", ExpiresAt: now.Add(time.Hour)}},
+		Grants:  []Grant{{DeviceID: "pc", Method: MTLS, ServiceID: "listener:git", ExpiresAt: now.Add(time.Hour)}},
 	}
 	if err := r.Replace(p); err != nil {
 		t.Fatal(err)

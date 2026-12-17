@@ -29,6 +29,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: cd web && pnpm install --frozen-lockfile && pnpm build && pnpm test
+      - name: Go format check
+        run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
   image:

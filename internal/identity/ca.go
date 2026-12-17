@@ -19,14 +19,14 @@ const caStorageName = "identity-client-ca"
 
 type storedCA struct {
 	Certificate string `json:"certificate"`
-	PrivateKey string `json:"privateKey"`
+	PrivateKey  string `json:"privateKey"`
 }
 
 type IssuedCertificate struct {
-	ID string `json:"id"`
-	Certificate string `json:"certificate"`
-	CA string `json:"ca"`
-	ExpiresAt time.Time `json:"expiresAt"`
+	ID          string    `json:"id"`
+	Certificate string    `json:"certificate"`
+	CA          string    `json:"ca"`
+	ExpiresAt   time.Time `json:"expiresAt"`
 }
 
 func serialNumber() (*big.Int, error) {
@@ -59,15 +59,15 @@ func newClientCA(now time.Time) (storedCA, error) {
 		return storedCA{}, err
 	}
 	tpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject: pkix.Name{CommonName: "Gately Identity Client CA"},
-		NotBefore: now.Add(-time.Minute),
-		NotAfter: now.AddDate(5, 0, 0),
-		IsCA: true,
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: "Gately Identity Client CA"},
+		NotBefore:             now.Add(-time.Minute),
+		NotAfter:              now.AddDate(5, 0, 0),
+		IsCA:                  true,
 		BasicConstraintsValid: true,
-		MaxPathLen: 0,
-		MaxPathLenZero: true,
-		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		MaxPathLen:            0,
+		MaxPathLenZero:        true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
 	if err != nil {
@@ -79,7 +79,7 @@ func newClientCA(now time.Time) (storedCA, error) {
 	}
 	return storedCA{
 		Certificate: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
-		PrivateKey: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})),
+		PrivateKey:  string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})),
 	}, nil
 }
 
@@ -186,13 +186,13 @@ func (r *Registry) IssueClientCertificate(deviceID, csrPEM string, now time.Time
 	// X.509 timestamps are encoded to seconds.
 	expires = expires.Truncate(time.Second)
 	tpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject: pkix.Name{CommonName: deviceID},
-		NotBefore: now.Add(-time.Minute),
-		NotAfter: expires,
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: deviceID},
+		NotBefore:             now.Add(-time.Minute),
+		NotAfter:              expires,
 		BasicConstraintsValid: true,
-		KeyUsage: x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, parent, csr.PublicKey, key)
 	if err != nil {

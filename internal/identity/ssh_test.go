@@ -102,9 +102,9 @@ func TestSSHExecAuthorizationAndHostPin(t *testing.T) {
 	}
 	id := ssh.FingerprintSHA256(frontKey.PublicKey())
 	if err := reg.Replace(Policy{
-		Devices: []Device{{ID: "dev", Owner: "owner"}},
+		Devices:     []Device{{ID: "dev", Owner: "owner"}},
 		Credentials: []Credential{{ID: id, DeviceID: "dev", Method: SSH}},
-		Grants: []Grant{{DeviceID: "dev", ServiceID: "ssh:git", Method: SSH, ExpiresAt: time.Now().Add(time.Minute)}},
+		Grants:      []Grant{{DeviceID: "dev", ServiceID: "ssh:git", Method: SSH, ExpiresAt: time.Now().Add(time.Minute)}},
 	}); err != nil {
 		t.Fatal(err)
 	}

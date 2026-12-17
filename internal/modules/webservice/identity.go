@@ -114,7 +114,7 @@ func (m *Module) registerIdentityRoutes(r module.Router) {
 		}
 		var input struct {
 			DeviceID string `json:"deviceId"`
-			CSR string `json:"csr"`
+			CSR      string `json:"csr"`
 		}
 		if err := httpx.ReadJSON(req, &input); err != nil {
 			http.Error(w, "Invalid CSR request", http.StatusBadRequest)

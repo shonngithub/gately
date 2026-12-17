@@ -11,10 +11,10 @@ func TestAuthorize(t *testing.T) {
 	for _, method := range []Method{WebAuthn, MTLS, SSH} {
 		t.Run(string(method), func(t *testing.T) {
 			for _, tc := range []struct {
-				name string
-				change func(*Policy)
+				name        string
+				change      func(*Policy)
 				id, service string
-				allow bool
+				allow       bool
 			}{
 				{"valid", nil, "key-a", "git", true},
 				{"unknown credential", nil, "key-b", "git", false},
@@ -32,14 +32,18 @@ func TestAuthorize(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					p := Policy{
-						Devices: []Device{{ID: "device-a", Owner: "user-a"}},
+						Devices:     []Device{{ID: "device-a", Owner: "user-a"}},
 						Credentials: []Credential{{ID: "key-a", DeviceID: "device-a", Method: method}},
-						Grants: []Grant{{DeviceID: "device-a", ServiceID: "git", Method: method, ExpiresAt: now.Add(time.Minute)}},
+						Grants:      []Grant{{DeviceID: "device-a", ServiceID: "git", Method: method, ExpiresAt: now.Add(time.Minute)}},
 					}
-					if tc.change != nil { tc.change(&p) }
+					if tc.change != nil {
+						tc.change(&p)
+					}
 					got, err := p.Authorize(method, tc.id, tc.service, now)
 					if tc.allow {
-						if err != nil || got.DeviceID != "device-a" || got.Owner != "user-a" { t.Fatalf("got %+v, %v", got, err) }
+						if err != nil || got.DeviceID != "device-a" || got.Owner != "user-a" {
+							t.Fatalf("got %+v, %v", got, err)
+						}
 					} else if !errors.Is(err, ErrDenied) || got != (Principal{}) {
 						t.Fatalf("expected denial, got %+v, %v", got, err)
 					}
