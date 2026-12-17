@@ -1,0 +1,32 @@
+name: Identity format report
+on:
+  push:
+    branches: [feature/identity-format-report]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Emit formatted versions of changed Go files
+        run: |
+          python3 - <<'PY'
+          import subprocess,base64
+          paths = subprocess.check_output(["git","diff","--name-only","origin/main...HEAD","--","*.go"],text=True).splitlines()
+          for path in paths:
+              raw=open(path,"rb").read()
+              formatted=subprocess.check_output(["gofmt",path])
+              if raw==formatted:
+                  continue
+              enc=base64.b64encode(formatted).decode()
+              chunks=[enc[i:i+2048] for i in range(0,len(enc),2048)]
+              for i,part in enumerate(chunks):
+                  print(f"IDENTITYFMT {path} {i}/{len(chunks)} {part}",flush=True)
+          PY
