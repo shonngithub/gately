@@ -1,0 +1,17 @@
+# Isolated loopback-only preview. Do not replace an existing Gately instance.
+services:
+  gately-identity:
+    image: ghcr.io/shonngithub/gately:identity-dev
+    platform: linux/amd64
+    container_name: gately-identity-preview
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data:/etc/gately
+    ports:
+      - "127.0.0.1:16681:16680"
+      - "127.0.0.1:18855:18855"
+      - "127.0.0.1:18856:18856"
+      - "127.0.0.1:18857:18857"
+      - "127.0.0.1:18860:18860"
