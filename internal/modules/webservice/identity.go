@@ -85,6 +85,10 @@ func (m *Module) registerIdentityRoutes(r module.Router) {
 			return
 		}
 		if err := m.auth.identityRegistry.Replace(policy); err != nil {
+			if errors.Is(err, identity.ErrConflict) {
+				httpx.Error(w, http.StatusConflict, "%v", err)
+				return
+			}
 			http.Error(w, "Policy save failed", http.StatusInternalServerError)
 			return
 		}

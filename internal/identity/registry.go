@@ -23,6 +23,7 @@ type Registry struct {
 
 func clonePolicy(p Policy) Policy {
 	return Policy{
+		Revision: p.Revision,
 		Devices: append([]Device(nil), p.Devices...),
 		Credentials: append([]Credential(nil), p.Credentials...),
 		Grants: append([]Grant(nil), p.Grants...),
@@ -52,6 +53,9 @@ func (r *Registry) Snapshot() Policy {
 func (r *Registry) Replace(p Policy) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if p.Revision != r.policy.Revision {
+		return ErrConflict
+	}
 	return r.saveLocked(clonePolicy(p))
 }
 
@@ -59,6 +63,7 @@ func (r *Registry) saveLocked(p Policy) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
+	p.Revision = r.policy.Revision + 1
 	if err := r.store.Save(storageName, p); err != nil {
 		return err
 	}

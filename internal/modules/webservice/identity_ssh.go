@@ -71,6 +71,19 @@ func (m *Module) registerIdentitySSHRoutes(r module.Router) {
 		m.logs.Logger("").Infof("Identity SSH configuration updated")
 		httpx.OK(w, cfg)
 	})
+	r.HandleFunc("POST /identity/ssh/fingerprint", func(w http.ResponseWriter, req *http.Request) {
+		var input struct { PublicKey string `json:"publicKey"` }
+		if err := httpx.ReadJSON(req, &input); err != nil {
+			http.Error(w, "Invalid public key", http.StatusBadRequest)
+			return
+		}
+		id, err := identity.SSHCredentialID(input.PublicKey)
+		if err != nil {
+			http.Error(w, "Invalid public key", http.StatusBadRequest)
+			return
+		}
+		httpx.OK(w, map[string]string{"id": id})
+	})
 	r.HandleFunc("POST /identity/ssh/host-key", func(w http.ResponseWriter, req *http.Request) {
 		if m.auth == nil || m.auth.identityRegistry == nil {
 			http.Error(w, "Identity unavailable", http.StatusServiceUnavailable)

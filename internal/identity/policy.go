@@ -18,8 +18,10 @@ const (
 )
 
 var ErrDenied = errors.New("identity authorization denied")
+var ErrConflict = errors.New("identity policy has changed; reload before saving")
 
 type Device struct {
+	Name string `json:"name,omitempty"`
 	ID string `json:"id"`
 	Owner string `json:"owner"`
 	Revoked bool `json:"revoked"`
@@ -41,6 +43,7 @@ type Grant struct {
 }
 
 type Policy struct {
+	Revision uint64 `json:"revision"`
 	Devices []Device `json:"devices"`
 	Credentials []Credential `json:"credentials"`
 	Grants []Grant `json:"grants"`

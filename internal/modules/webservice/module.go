@@ -803,6 +803,14 @@ func (m *Module) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		m.restartLocked(l.Key)
 	}
+	if old.Enable != s.Enable {
+		m.stopIdentitySSHLocked()
+		if s.Enable {
+			if err := m.startIdentitySSHLocked(); err != nil {
+				m.logs.Logger("").Errorf("Identity SSH start failed: %v", err)
+			}
+		}
+	}
 	// 停用或启用 Web 服务时同步撤销或恢复面板链接的局域网广播
 	m.syncPanelMDNSLocked()
 	s.AuthSecret = ""

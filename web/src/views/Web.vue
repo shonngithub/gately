@@ -21,11 +21,13 @@
         {{ sortMode ? t('groupSort.sortDone') : t('groupSort.sort') }}
       </el-button>
       <el-button :icon="FileInput" @click="nginxImport?.open()">{{ t('web.importNginx') }}</el-button>
+      <el-button :icon="ShieldCheck" @click="identityManager?.open()">身份与设备</el-button>
       <el-button :icon="SlidersHorizontal" @click="openSettings">{{ t('web.globalSettings') }}</el-button>
       <el-button :icon="Plus" @click="openListener()">{{ t('web.addListener') }}</el-button>
       <el-button type="primary" :icon="WandSparkles" data-testid="quick-site" @click="quickSite?.open()">{{ t('quickSite.button') }}</el-button>
     </PageHeader>
 
+    <IdentityManager ref="identityManager" :services="identityServices" />
     <ModuleBanner v-if="moduleOff" :title="t('web.moduleOffTitle')" :desc="t('web.moduleOffDesc')" :loading="enabling" @enable="enableModule" />
 
     <SortToolbar
@@ -267,6 +269,10 @@
           <el-switch v-model="editingListener.tls" />
           <span class="help">{{ t('web.tlsHelp') }}</span>
         </el-form-item>
+        <el-form-item v-if="editingListener.tls || editingListener.identityClientCa" label="mTLS 客户端 CA">
+          <el-input v-model="editingListener.identityClientCa" type="textarea" :rows="3" placeholder="-----BEGIN CERTIFICATE-----" />
+          <div class="form-help">非空时整个监听要求客户端证书及身份策略授权；不能同时开启明文端口或 HTTP/3。</div>
+        </el-form-item>
         <el-form-item :label="t('common.enable')"><el-switch v-model="editingListener.enable" /></el-form-item>
         <!-- 常用的是地址、端口与 HTTPS，其余收在「高级设置」里；打开已有监听时有改动的高级项会自动展开 -->
         <AdvancedToggle v-model="listenerAdv" :count="listenerAdvCount" />
@@ -495,6 +501,10 @@
               <el-checkbox v-model="site.webAuth" :disabled="forwardAuthOn">{{ t('web.webAuth') }}</el-checkbox>
               <el-checkbox v-model="site.basicAuth" :disabled="forwardAuthOn">{{ t('web.basicAuth') }}</el-checkbox>
               <el-checkbox v-model="forwardAuthOn" :disabled="site.webAuth || site.basicAuth">{{ t('web.forwardAuth') }}</el-checkbox>
+            </el-form-item>
+            <el-form-item v-if="!siteIsDefault" label="设备 Passkey">
+              <el-checkbox v-model="site.identityPasskey">必须使用已授权的 Passkey（15 分钟会话）</el-checkbox>
+              <div class="form-help">需要 HTTPS、精确域名、网页认证与共享用户，关闭基本认证、后台免认证、敲门及转发认证。</div>
             </el-form-item>
             <template v-if="forwardAuthOn">
               <el-form-item :label="t('web.forwardAuthUrl')" required>
@@ -811,6 +821,7 @@ import GroupHeader from '../components/GroupHeader.vue'
 import ConfigDirHint from '../components/ConfigDirHint.vue'
 import SortToolbar from '../components/SortToolbar.vue'
 import WebBatch from '../components/WebBatch.vue'
+import IdentityManager from '../components/IdentityManager.vue'
 import { crossListenerDrop, type MoveListener, type SiteRef } from '../siteMove'
 import GroupInput from '../components/GroupInput.vue'
 import { useGroupRename, useSortSelect } from '../composables/useGroupSort'
@@ -909,6 +920,7 @@ interface Site {
   statusCode: number
   basicAuth: boolean
   webAuth: boolean
+  identityPasskey?: boolean
   // 同时接受全局设置中的共享用户（支持 TOTP 与单点登录）
   sharedUsers: boolean
   users: string[] | null
@@ -1000,6 +1012,7 @@ interface Listener {
   listenIp: string
   port: number
   tls: boolean
+  identityClientCa?: string
   minTls: string
   http3: boolean
   // ECH 设置：keys 与 configList 只读，由服务端生成，保存时被忽略
@@ -1051,6 +1064,11 @@ const props = defineProps<{ dialogOnly?: boolean }>()
 const emit = defineEmits<{ saved: [] }>()
 const compact = useCompactView('web')
 const listeners = ref<ListenerView[]>([])
+const identityManager = ref<InstanceType<typeof IdentityManager>>()
+const identityServices = computed(() => listeners.value.flatMap((l) => [
+  { id: `listener:${l.key}`, name: `${l.name || l.port} (mTLS)` },
+  ...(l.sites ?? []).filter((s) => !!s.key).map((s) => ({ id: `site:${l.key}/${s.key}`, name: `${l.name || l.port} / ${s.name || s.domains.join(', ')}` })),
+]))
 // 每个监听下的站点列表可单独收起，状态按监听 key 持久化
 const { isCollapsed, setCollapsed, setAll, allCollapsed } = useCollapsed('web')
 const allListenersCollapsed = allCollapsed(() => listeners.value.map((l) => l.key))
