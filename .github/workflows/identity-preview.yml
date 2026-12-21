@@ -30,12 +30,20 @@ jobs:
           go-version-file: go.mod
       - run: cd web && pnpm install --frozen-lockfile && pnpm build && pnpm test
       - name: Go format check
-        run: test -z "$(gofmt -l .)"
+        run: |
+          files="$(gofmt -l .)"
+          if [ -n "$files" ]; then
+            printf '%s\n' "$files"
+            gofmt -d .
+            exit 1
+          fi
       - run: go vet ./...
       - run: go test -race ./...
+  windows-client:
+    uses: ./.github/workflows/identity-windows-client.yml
   image:
     if: github.ref == 'refs/heads/feature/identity-gateway-v1'
-    needs: test
+    needs: [test, windows-client]
     runs-on: ubuntu-latest
     permissions:
       contents: read

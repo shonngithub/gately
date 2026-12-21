@@ -1,5 +1,5 @@
 <template>
-  <el-dialog v-model="visible" title="身份与设备（开发预览）" width="min(1040px, 96vw)" destroy-on-close>
+  <el-dialog v-model="visible" title="身份与设备（开发预览）" width="min(1040px, 96vw)" destroy-on-close @closed="clearInvitation">
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
     <el-alert title="身份策略默认拒绝。请先保存设备与授权，再启用相应服务的身份认证。请勿粘贴设备私钥。" type="warning" :closable="false" show-icon />
     <el-tabs v-model="tab" v-loading="busy">
@@ -53,6 +53,38 @@
         </div>
         <p>服务 ID：mTLS 为 listener:监听ID；Passkey 为 site:监听ID/站点ID；SSH 为 ssh:服务ID。到期时间如 2027-01-01T00:00:00Z。</p>
       </el-tab-pane>
+      <el-tab-pane label="一键注册" name="enrollment">
+        <el-alert v-if="!secureOrigin" title="自动注册必须使用 Gately 直接提供的可信 HTTPS 管理地址；HTTP 不允许创建或兑换注册码。" type="warning" :closable="false" />
+        <p>先在设备和服务授权页保存设备及有效 mTLS 授权。注册码有效期 10 分钟，仅可使用一次；再次生成会使该设备的旧码失效。</p>
+        <div class="enrollment-actions">
+          <el-select v-model="inviteDevice" placeholder="已保存设备">
+            <el-option v-for="d in policy.devices.filter(x => !x.revoked)" :key="d.id" :value="d.id" :label="d.name || d.id" />
+          </el-select>
+          <el-button type="primary" :disabled="busy || !secureOrigin || !inviteDevice || policyDirty" @click="createInvitation">生成注册码</el-button>
+          <el-button :disabled="busy" @click="refreshInvitations">刷新</el-button>
+        </div>
+        <p v-if="policyDirty">存在未保存的身份策略，请先保存再生成注册码。</p>
+        <template v-if="issuedInvitation">
+          <p>注册码只在此显示一次，请交给目标设备，不要公开分享。</p>
+          <el-input :model-value="issuedInvitation.code" readonly />
+          <div class="enrollment-actions">
+            <el-button type="primary" plain @click="copyInvitation">复制注册码</el-button>
+            <el-button plain @click="clearInvitation">隐藏注册码</el-button>
+          </div>
+          <p>Windows：运行 register-device.ps1 -Mode Auto -ServerUrl {{ enrollmentOrigin }}，按提示输入注册码。</p>
+          <p>管理地址：{{ enrollmentOrigin }}（须使用 Gately 直接 HTTPS，且客户端信任其服务端证书）</p>
+        </template>
+        <el-table :data="invitations" empty-text="暂无有效注册码" size="small">
+          <el-table-column prop="deviceId" label="设备 ID" />
+          <el-table-column label="到期时间" min-width="170">
+            <template #default="{ row }">{{ new Date(row.expiresAt).toLocaleString() }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="96">
+            <template #default="{ row }"><el-button type="danger" plain size="small" :disabled="busy" @click="revokeInvitation(row.id)">撤销</el-button></template>
+          </el-table-column>
+        </el-table>
+        <p>注册码只存在于服务端内存，重启或保存身份策略后失效。注册成功后刷新身份策略即可查看新证书凭据。</p>
+      </el-tab-pane>
       <el-tab-pane label="客户端证书" name="ca">
         <el-button :disabled="busy" @click="getCA">创建 / 获取公开客户端 CA</el-button>
         <el-input v-model="ca" type="textarea" :rows="4" readonly />
@@ -82,7 +114,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, errorText } from '../api'
 
@@ -91,6 +123,8 @@ interface Device { id: string; name?: string; owner: string; revoked: boolean }
 interface Credential { id: string; deviceId: string; method: Method; revoked: boolean; expiresAt?: string }
 interface Grant { deviceId: string; serviceId: string; method: Method; expiresAt: string }
 interface Policy { revision: number; devices: Device[]; credentials: Credential[]; grants: Grant[] }
+interface Invitation { id: string; deviceId: string; expiresAt: string }
+interface IssuedInvitation extends Invitation { code: string }
 interface User { id: string; name: string; passkeys?: { id: string; name: string }[] }
 defineProps<{ services: { id: string; name: string }[] }>()
 const methods: Method[] = ['webauthn', 'mtls', 'ssh']
@@ -107,6 +141,18 @@ const ca = ref('')
 const csr = ref('')
 const enrollDevice = ref('')
 const certificate = ref('')
+const enrollmentOrigin = window.location.origin
+const secureOrigin = window.location.protocol === 'https:'
+const inviteDevice = ref('')
+const invitations = ref<Invitation[]>([])
+const issuedInvitation = ref<IssuedInvitation | null>(null)
+const savedPolicy = ref('')
+const policyDirty = computed(() => JSON.stringify(policy.value) !== savedPolicy.value)
+function setPolicy(p: Policy) {
+  policy.value = normalize(p)
+  savedPolicy.value = JSON.stringify(policy.value)
+}
+function clearInvitation() { issuedInvitation.value = null }
 const hostKey = ref('')
 const sshText = ref('{"services":[]}')
 function normalize(p: Policy): Policy {
@@ -120,12 +166,15 @@ async function task(fn: () => Promise<void>) {
 }
 async function reload() {
   await task(async () => {
-    const [p, settings, ssh] = await Promise.all([
+    const [p, settings, ssh, pending] = await Promise.all([
       api.get<Policy>(base + '/policy'),
       api.get<{ authUsers?: User[] }>('/api/webservice/settings'),
       api.get<unknown>(base + '/ssh'),
+      api.get<Invitation[]>(base + '/enrollment-invites'),
     ])
-    policy.value = normalize(p)
+    setPolicy(p)
+    invitations.value = pending
+    clearInvitation()
     users.value = settings.authUsers ?? []
     sshText.value = JSON.stringify(ssh, null, 2)
   })
@@ -157,7 +206,9 @@ function userPasskeys(deviceId: string) {
 }
 async function save() {
   await task(async () => {
-    policy.value = normalize(await api.put<Policy>(base + '/policy', policy.value))
+    setPolicy(await api.put<Policy>(base + '/policy', policy.value))
+    invitations.value = []
+    clearInvitation()
     ElMessage.success('身份策略已保存')
   })
 }
@@ -170,12 +221,45 @@ async function getCA() {
 async function enroll() {
   await task(async () => {
     // Save the editable policy first; optimistic revision prevents stale overwrites.
-    policy.value = normalize(await api.put<Policy>(base + '/policy', policy.value))
+    setPolicy(await api.put<Policy>(base + '/policy', policy.value))
+    invitations.value = []
+    clearInvitation()
     const result = await api.post<{ certificate: string; ca: string }>(base + '/certificates', { deviceId: enrollDevice.value, csr: csr.value })
     certificate.value = result.certificate
     ca.value = result.ca
-    policy.value = normalize(await api.get<Policy>(base + '/policy'))
+    setPolicy(await api.get<Policy>(base + '/policy'))
   })
+}
+async function loadInvitations() {
+  invitations.value = await api.get<Invitation[]>(base + '/enrollment-invites')
+  if (issuedInvitation.value && !invitations.value.some(i => i.id === issuedInvitation.value?.id)) clearInvitation()
+}
+async function refreshInvitations() {
+  await task(loadInvitations)
+}
+async function createInvitation() {
+  await task(async () => {
+    clearInvitation()
+    issuedInvitation.value = await api.post<IssuedInvitation>(base + '/enrollment-invites', { deviceId: inviteDevice.value })
+    await loadInvitations()
+    ElMessage.success('注册码已生成')
+  })
+}
+async function revokeInvitation(id: string) {
+  await task(async () => {
+    await api.del(base + '/enrollment-invites/' + encodeURIComponent(id))
+    await loadInvitations()
+    ElMessage.success('注册码已撤销')
+  })
+}
+async function copyInvitation() {
+  if (!issuedInvitation.value) return
+  try {
+    await navigator.clipboard.writeText(issuedInvitation.value.code)
+    ElMessage.success('注册码已复制')
+  } catch {
+    ElMessage.warning('请手动复制注册码')
+  }
 }
 async function getHostKey() {
   await task(async () => { hostKey.value = (await api.post<{ publicKey: string }>(base + '/ssh/host-key', {})).publicKey })
@@ -190,6 +274,8 @@ async function saveSSH() {
 
 <style scoped>
 .identity-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto auto; align-items: center; gap: 8px; margin: 12px 0; }
+.enrollment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+.enrollment-actions .el-select { min-width: 200px; flex: 1; }
 .el-alert, .el-textarea, .el-divider { margin-bottom: 10px; }
 @media (max-width: 700px) { .identity-row { grid-template-columns: 1fr; } }
 </style>

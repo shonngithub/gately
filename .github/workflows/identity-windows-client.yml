@@ -2,11 +2,7 @@ name: Identity Windows client
 
 on:
   workflow_dispatch:
-  push:
-    branches: [feature/identity-gateway-v1]
-    paths:
-      - 'clients/windows/**'
-      - '.github/workflows/identity-windows-client.yml'
+  workflow_call:
   pull_request:
     paths:
       - 'clients/windows/**'
@@ -69,3 +65,47 @@ jobs:
           if ((Get-FileHash $csr -Algorithm SHA256).Hash -ne $firstHash) { throw 'Register replaced installed CSR' }
           $rsa.Dispose()
           $cert.Dispose()
+
+      - name: Test automatic enrollment script with simulated HTTPS API response
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $script = (Resolve-Path .\clients\windows\register-device.ps1).Path
+          $device = "gately-auto-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $code = "gately1.$device." + ('a' * 43)
+          $secret = ConvertTo-SecureString $code -AsPlainText -Force
+          $origin = 'https://example.test:16682'
+          $testDir = Join-Path $env:RUNNER_TEMP 'gately-test-ca'
+          $opensslCommand = Get-Command openssl.exe -ErrorAction SilentlyContinue
+          $openssl = if ($opensslCommand) { $opensslCommand.Source } else { Join-Path $env:ProgramFiles 'Git\usr\bin\openssl.exe' }
+          $global:GatelyAutoCalls = 0
+          # Replace HTTP transport only. Native CSR generation, response parsing,
+          # CertEnroll installation and certificate store checks are real.
+          function Invoke-RestMethod {
+              param($Uri, $Method, $ContentType, $Headers, $Body, $MaximumRedirection, $TimeoutSec, $ErrorAction)
+              if ($Uri -ne "$origin/api/webservice/public/identity/enroll" -or $Method -ne 'Post' -or
+                  $ContentType -ne 'application/json' -or $Headers.Authorization -ne ('Bearer ' + $code) -or
+                  $MaximumRedirection -ne 0) { throw 'Unexpected enrollment request' }
+              $global:GatelyAutoCalls++
+              $p = $Body | ConvertFrom-Json
+              if (@($p.PSObject.Properties).Count -ne 1 -or -not $p.csr) { throw 'Unexpected request fields' }
+              $requestFile = Join-Path $testDir 'auto.csr'
+              $leafFile = Join-Path $testDir 'auto.crt'
+              Set-Content -Path $requestFile -Value $p.csr -Encoding ASCII
+              & $openssl x509 -req -in $requestFile -CA (Join-Path $testDir 'ca.crt') -CAkey (Join-Path $testDir 'ca.key') -CAcreateserial -out $leafFile -days 1 -sha256 -extfile (Join-Path $testDir 'client.ext') | Out-Host
+              if ($LASTEXITCODE -ne 0) { throw 'Test CA failed' }
+              [pscustomobject]@{ certificate = (Get-Content -Raw $leafFile) }
+          }
+          $rejected = $false
+          try {
+              & $script -Mode Auto -ServerUrl 'http://example.test:16681' -EnrollmentCode $secret
+          } catch { $rejected = $true }
+          if (-not $rejected -or $global:GatelyAutoCalls -ne 0) { throw 'Plain HTTP enrollment was not rejected' }
+          & $script -Mode Auto -ServerUrl $origin -EnrollmentCode $secret
+          $installed = @(Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -eq "CN=$device" -and $_.HasPrivateKey })
+          if ($installed.Count -ne 1 -or $global:GatelyAutoCalls -ne 1) { throw 'Automatic installation failed' }
+          $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($installed[0])
+          if ($rsa -isnot [System.Security.Cryptography.RSACng] -or $rsa.Key.ExportPolicy -ne [System.Security.Cryptography.CngExportPolicies]::None) { throw 'Expected non-exportable Auto key' }
+          $rsa.Dispose()
+          & $script -Mode Auto -ServerUrl $origin -EnrollmentCode $secret
+          if ($global:GatelyAutoCalls -ne 1) { throw 'Auto retried consumed invitation' }

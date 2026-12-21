@@ -63,6 +63,7 @@ func (l *listenerRunner) identityHandler() (http.Handler, error) {
 // Policy is managed by authorized Web service administrators; no private keys
 // or passwords are accepted by this endpoint.
 func (m *Module) registerIdentityRoutes(r module.Router) {
+	m.registerEnrollmentRoutes(r)
 	r.HandleFunc("GET /identity/policy", func(w http.ResponseWriter, req *http.Request) {
 		if m.auth == nil || m.auth.identityRegistry == nil {
 			http.Error(w, "Identity unavailable", http.StatusServiceUnavailable)

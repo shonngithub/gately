@@ -19,6 +19,8 @@ type Registry struct {
 	mu     sync.RWMutex
 	store  Storage
 	policy Policy
+	// Invitations are short-lived, in-memory only. A restart invalidates them.
+	invites map[[32]byte]enrollmentInvite
 }
 
 func clonePolicy(p Policy) Policy {
@@ -56,7 +58,13 @@ func (r *Registry) Replace(p Policy) error {
 	if p.Revision != r.policy.Revision {
 		return ErrConflict
 	}
-	return r.saveLocked(clonePolicy(p))
+	if err := r.saveLocked(clonePolicy(p)); err != nil {
+		return err
+	}
+	// Explicit policy modifications invalidate outstanding invitations.
+	// Certificates already issued remain governed by the persisted policy.
+	clear(r.invites)
+	return nil
 }
 
 func (r *Registry) saveLocked(p Policy) error {
@@ -88,7 +96,11 @@ func (r *Registry) RevokeDevice(id string) error {
 	if !found {
 		return ErrDenied
 	}
-	return r.saveLocked(p)
+	if err := r.saveLocked(p); err != nil {
+		return err
+	}
+	r.removeDeviceInvitesLocked(id)
+	return nil
 }
 
 func (r *Registry) RevokeCredential(method Method, id string) error {

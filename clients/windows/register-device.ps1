@@ -2,10 +2,14 @@
 .SYNOPSIS
     Prepare and install a Gately client certificate using the Windows user certificate store.
 .DESCRIPTION
-    Compatible with the existing Gately Identity Gateway V1 CSR signing page.
+    Use -Mode Auto for one-time enrollment with a trusted Gately HTTPS server.
+    Manual Prepare/Accept/Register modes remain compatible with the CSR signing page.
     No OpenSSL, administrator password, certificate authority private key, or exported
     device private key is needed. Run as the same Windows user who will browse the service.
-    The administrator must create the device, sign its CSR and authorize the service.
+    The administrator must create the device, authorize the service and issue a
+    one-time invitation (Auto) or sign its CSR manually.
+.EXAMPLE
+    .\register-device.ps1 -Mode Auto -ServerUrl https://gately.example:16682
 .EXAMPLE
     .\register-device.ps1 -DeviceId test-pc -ServerUrl http://192.168.0.121:16681
 .EXAMPLE
@@ -15,12 +19,13 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Register','Prepare','Accept')]
+    [ValidateSet('Register','Prepare','Accept','Auto')]
     [string]$Mode = 'Register',
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$')]
     [string]$DeviceId = $env:COMPUTERNAME.ToLowerInvariant(),
     [string]$ServerUrl,
-    [string]$CertificateFile
+    [string]$CertificateFile,
+    [System.Security.SecureString]$EnrollmentCode
 )
 
 Set-StrictMode -Version Latest
@@ -30,8 +35,52 @@ if ($env:OS -ne 'Windows_NT') {
     throw 'Run this script on Windows.'
 }
 
+$autoCode = $null
+$uri = $null
+if ($Mode -eq 'Auto') {
+    if ($CertificateFile) { throw 'Do not supply -CertificateFile in Auto mode.' }
+    if (-not $ServerUrl) { $ServerUrl = Read-Host 'Gately HTTPS administration URL (including port)' }
+}
+if ($ServerUrl) {
+    if (-not [Uri]::TryCreate($ServerUrl, [UriKind]::Absolute, [ref]$uri) -or
+        $uri.Scheme -notin @('http','https') -or $uri.UserInfo -or $uri.Query -or $uri.Fragment) {
+        throw 'ServerUrl must be an absolute HTTP(S) administration URL without credentials, query or fragment.'
+    }
+}
+$rootDir = Join-Path $env:LOCALAPPDATA 'Gately\Enrollment'
+if ($Mode -eq 'Auto') {
+    if ($uri.Scheme -ne 'https' -or $uri.AbsolutePath -ne '/') {
+        throw 'Auto enrollment requires the trusted direct HTTPS management origin. Do not use HTTP or a URL path.'
+    }
+    if ($null -eq $EnrollmentCode) {
+        $EnrollmentCode = Read-Host 'One-time Gately enrollment code' -AsSecureString
+    }
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($EnrollmentCode)
+    try {
+        $autoCode = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr).Trim()
+    } finally {
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+        $EnrollmentCode = $null
+    }
+    $codeMatch = [regex]::Match($autoCode, '^gately1\.([A-Za-z0-9][A-Za-z0-9._-]{0,63})\.[A-Za-z0-9_-]{43}$')
+    if (-not $codeMatch.Success) { throw 'Invalid enrollment code format.' }
+    $invitedID = $codeMatch.Groups[1].Value
+    if ($PSBoundParameters.ContainsKey('DeviceId') -and $invitedID -cne $DeviceId) {
+        throw 'DeviceId does not match the enrollment invitation.'
+    }
+    $DeviceId = $invitedID
+    # Separate each server/invitation, avoid path traversal/reserved Windows names,
+    # and keep pending certificates recoverable without storing the raw code.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($uri.GetLeftPart([UriPartial]::Authority) + '|' + $autoCode)
+        $hash = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant()
+    } finally { $sha.Dispose() }
+    $workDir = Join-Path (Join-Path $rootDir 'auto') $hash
+} else {
+    $workDir = Join-Path $rootDir $DeviceId
+}
 $certreq = (Get-Command certreq.exe -CommandType Application -ErrorAction Stop).Source
-$workDir = Join-Path (Join-Path $env:LOCALAPPDATA 'Gately\Enrollment') $DeviceId
 $csrFile = Join-Path $workDir 'device.csr'
 $cerFile = Join-Path $workDir 'device.cer'
 
@@ -95,8 +144,9 @@ KeyUsage = 0x80
         Set-Content -LiteralPath $csrFile -Value $pem -Encoding ASCII
         Remove-Item -LiteralPath $rawFile,$infFile -ErrorAction SilentlyContinue
     }
-    $request = Get-Content -LiteralPath $csrFile -Raw
     Write-Host "Device ID: $DeviceId"
+    if ($Mode -eq 'Auto') { return }
+    $request = Get-Content -LiteralPath $csrFile -Raw
     Write-Host "CSR: $csrFile"
     try {
         Set-Clipboard -Value $request -ErrorAction Stop
@@ -164,19 +214,41 @@ function Install-Certificate {
     }
 }
 
-if ($ServerUrl) {
-    $uri = $null
-    if (-not [Uri]::TryCreate($ServerUrl, [UriKind]::Absolute, [ref]$uri) -or
-        $uri.Scheme -notin @('http','https') -or $uri.UserInfo -or $uri.Query -or $uri.Fragment) {
-        throw 'ServerUrl must be an absolute HTTP(S) administration URL without credentials, query or fragment.'
-    }
-}
-
 New-Item -ItemType Directory -Path $workDir -Force | Out-Null
 $existing = Get-InstalledCertificate
 if ($null -ne $existing) {
     Show-Installed -Certificate $existing
     Write-Host 'An installed certificate already exists for this device. No new key or CSR was created.'
+    return
+}
+
+if ($Mode -eq 'Auto') {
+    Prepare-Request
+    $CertificateFile = Join-Path $workDir 'issued-device.pem'
+    if (-not (Test-Path -LiteralPath $CertificateFile -PathType Leaf)) {
+        $payload = @{ csr = (Get-Content -LiteralPath $csrFile -Raw) } | ConvertTo-Json -Compress
+        $endpoint = $uri.GetLeftPart([UriPartial]::Authority) + '/api/webservice/public/identity/enroll'
+        $oldProtocol = [Net.ServicePointManager]::SecurityProtocol
+        try {
+            # Support Windows PowerShell 5.1 without weakening certificate verification.
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $result = Invoke-RestMethod -Uri $endpoint -Method Post -ContentType 'application/json' -Headers @{ Authorization = ('Bearer ' + $autoCode) } -Body $payload -MaximumRedirection 0 -TimeoutSec 30 -ErrorAction Stop
+        } catch {
+            throw 'Enrollment request failed. Check the trusted HTTPS address, active invitation and mTLS grant. If the server already consumed the code, ask the administrator for a new one.'
+        } finally {
+            [Net.ServicePointManager]::SecurityProtocol = $oldProtocol
+            $autoCode = $null
+        }
+        if (-not $result.certificate -or $result.certificate -notmatch '^-----BEGIN CERTIFICATE-----') {
+            throw 'Server did not return a device certificate.'
+        }
+        # Save the public leaf before installation. If installation is interrupted,
+        # rerun Auto with the SAME code to retry locally, without redeeming it twice.
+        Set-Content -LiteralPath $CertificateFile -Value $result.certificate -Encoding ASCII
+    }
+    $autoCode = $null
+    Install-Certificate
+    Write-Host 'Automatic enrollment complete.'
     return
 }
 

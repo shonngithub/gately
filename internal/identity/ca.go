@@ -148,20 +148,34 @@ func allowedCSRKey(key any) bool {
 // client-auth certificates, and records the leaf fingerprint before returning
 // the certificate. No requested CSR extensions, names or permissions are copied.
 func (r *Registry) IssueClientCertificate(deviceID, csrPEM string, now time.Time) (IssuedCertificate, error) {
-	var result IssuedCertificate
-	block, err := pemBlock(csrPEM, "CERTIFICATE REQUEST")
+	csr, err := parseClientCSR(csrPEM)
 	if err != nil {
-		return result, err
-	}
-	csr, err := x509.ParseCertificateRequest(block.Bytes)
-	if err != nil {
-		return result, err
-	}
-	if err := csr.CheckSignature(); err != nil || !allowedCSRKey(csr.PublicKey) {
-		return result, errors.New("invalid CSR signature or key")
+		return IssuedCertificate{}, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.issueClientCertificateLocked(deviceID, csr, now)
+}
+
+func parseClientCSR(csrPEM string) (*x509.CertificateRequest, error) {
+	block, err := pemBlock(csrPEM, "CERTIFICATE REQUEST")
+	if err != nil {
+		return nil, err
+	}
+	csr, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	if !allowedCSRKey(csr.PublicKey) || csr.CheckSignature() != nil {
+		return nil, errors.New("invalid CSR signature or key")
+	}
+	return csr, nil
+}
+
+// issueClientCertificateLocked persists the fingerprint before returning the leaf.
+// Both manual issuance and invitation redemption use this same policy lock.
+func (r *Registry) issueClientCertificateLocked(deviceID string, csr *x509.CertificateRequest, now time.Time) (IssuedCertificate, error) {
+	var result IssuedCertificate
 	known := false
 	for _, d := range r.policy.Devices {
 		if d.ID == deviceID && !d.Revoked {
