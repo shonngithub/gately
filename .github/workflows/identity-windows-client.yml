@@ -71,4 +71,4 @@ jobs:
           go-version-file: go.mod
       - name: Test automatic enrollment over real loopback HTTPS
         shell: powershell
-        run: go test -v -count=1 ./clients/windows/enrollmenttest
+        run: go test -v -count=1 -timeout=3m ./clients/windows/enrollmenttest

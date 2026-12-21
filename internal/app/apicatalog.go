@@ -357,4 +357,9 @@ var apiCatalog = map[string]epDoc{
 	"POST /api/webterminal/security/2fa/disable":         {Summary: "关闭终端两步验证", Body: true},
 	"POST /api/webterminal/security/verify2fa":           {Summary: "校验终端两步验证码", Body: true},
 	"GET /api/webterminal/security/check2fa":             {Summary: "检查终端两步验证是否已通过"},
+
+	"GET /api/webservice/identity/enrollment-invites":         {Summary: "列出待使用的设备注册邀请", Desc: "返回尚未过期的邀请 ID、设备 ID 与有效期，不返回注册码。"},
+	"POST /api/webservice/identity/enrollment-invites":        {Summary: "为已授权设备生成一次性注册码", Desc: "请求体包含 deviceId；必须使用 Gately 直接 HTTPS 且设备有有效 mTLS 服务授权。注册码 10 分钟有效且仅显示一次，重新生成会撤销旧码。", Body: true},
+	"DELETE /api/webservice/identity/enrollment-invites/{id}": {Summary: "撤销设备注册邀请", Desc: "撤销未使用的邀请，不影响已签发的证书。"},
+	"POST /api/webservice/public/identity/enroll":             {Summary: "使用注册码自动签发设备客户端证书", Desc: "使用可信 HTTPS，Authorization: Bearer 注册码。请求体仅包含 csr（PEM PKCS#10），设备由注册码确定。成功后消费注册码并返回证书、公开 CA、指纹和到期时间；不能用此接口修改权限。", Body: true},
 }

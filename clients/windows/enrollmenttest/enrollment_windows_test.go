@@ -3,6 +3,7 @@
 package enrollmenttest
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -71,8 +72,9 @@ func testServerTLS(t *testing.T) (tls.Certificate, []byte) {
 
 func TestWindowsAutoEnrollment(t *testing.T) {
 	// The local Windows PowerShell client must validate the HTTPS server in CI.
-	// Add ONLY a freshly generated test CA to the current user's Root store,
-	// then remove it. This is not part of the client script.
+	// Add ONLY a freshly generated test CA to the ephemeral GitHub runner's
+	// machine Root store, avoiding interactive user trust prompts. Remove
+	// it after the test. This is not part of the client script.
 	serverCert, caDER := testServerTLS(t)
 	caFile := filepath.Join(t.TempDir(), "test-ca.cer")
 	if err := os.WriteFile(caFile, caDER, 0600); err != nil {
@@ -80,11 +82,16 @@ func TestWindowsAutoEnrollment(t *testing.T) {
 	}
 	thumb := sha1.Sum(caDER) // Windows certificate store thumbprint identifier.
 	thumbprint := strings.ToUpper(hex.EncodeToString(thumb[:]))
-	if out, err := exec.Command("certutil.exe", "-user", "-f", "-addstore", "Root", caFile).CombinedOutput(); err != nil {
+	t.Log("installing ephemeral TLS test CA")
+	addCtx, addCancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer addCancel()
+	if out, err := exec.CommandContext(addCtx, "certutil.exe", "-f", "-addstore", "Root", caFile).CombinedOutput(); err != nil {
 		t.Fatalf("install temporary test CA: %v: %s", err, out)
 	}
 	t.Cleanup(func() {
-		if out, err := exec.Command("certutil.exe", "-user", "-delstore", "Root", thumbprint).CombinedOutput(); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, "certutil.exe", "-delstore", "Root", thumbprint).CombinedOutput(); err != nil {
 			t.Errorf("remove temporary test CA: %v: %s", err, out)
 		}
 	})
@@ -145,7 +152,9 @@ func TestWindowsAutoEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := func(origin string) ([]byte, error) {
-		cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
 			"$ErrorActionPreference='Stop'; & $env:GATELY_TEST_SCRIPT -Mode Auto -ServerUrl $env:GATELY_TEST_URL -EnrollmentCode (ConvertTo-SecureString $env:GATELY_TEST_CODE -AsPlainText -Force)")
 		cmd.Env = append(os.Environ(), "GATELY_TEST_SCRIPT="+script, "GATELY_TEST_URL="+origin, "GATELY_TEST_CODE="+inv.Code)
 		return cmd.CombinedOutput()
@@ -153,6 +162,7 @@ func TestWindowsAutoEnrollment(t *testing.T) {
 	if out, err := run(strings.Replace(srv.URL, "https:", "http:", 1)); err == nil || calls.Load() != 0 {
 		t.Fatalf("insecure enrollment accepted: %s", out)
 	}
+	t.Log("running Auto registration against verified HTTPS")
 	if out, err := run(srv.URL); err != nil {
 		t.Fatalf("native automatic enrollment: %v: %s", err, out)
 	} else {
@@ -162,7 +172,9 @@ func TestWindowsAutoEnrollment(t *testing.T) {
 		t.Fatal("invitation was not consumed exactly once")
 	}
 	// Verify the certificate is in the user store with a non-exportable CNG key.
-	verify := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer verifyCancel()
+	verify := exec.CommandContext(verifyCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
 		"$ErrorActionPreference='Stop'; $certs=@(Get-ChildItem Cert:\\CurrentUser\\My | Where-Object { $_.Subject -eq ('CN='+$env:GATELY_TEST_DEVICE) -and $_.HasPrivateKey }); if ($certs.Count -ne 1) { throw 'Missing device certificate' }; $rsa=[System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($certs[0]); if ($rsa -isnot [System.Security.Cryptography.RSACng] -or $rsa.Key.ExportPolicy -ne [System.Security.Cryptography.CngExportPolicies]::None) { throw 'Expected non-exportable CNG key' }; $rsa.Dispose();")
 	verify.Env = append(os.Environ(), "GATELY_TEST_DEVICE="+device)
 	if out, err := verify.CombinedOutput(); err != nil {
