@@ -18,6 +18,12 @@ import (
 	"github.com/wangwanjie/gately/internal/identity"
 )
 
+type enrollmentTestRouter struct{ *http.ServeMux }
+
+func (r enrollmentTestRouter) HandleFunc(pattern string, handler http.HandlerFunc) {
+	r.ServeMux.HandleFunc(pattern, handler)
+}
+
 func TestEnrollmentHTTPHandlers(t *testing.T) {
 	store, err := config.Open(t.TempDir())
 	if err != nil {
@@ -37,7 +43,7 @@ func TestEnrollmentHTTPHandlers(t *testing.T) {
 	m := &Module{auth: newAuthenticator("test-secret-only")}
 	m.auth.identityRegistry = reg
 	admin := http.NewServeMux()
-	m.registerEnrollmentRoutes(admin)
+	m.registerEnrollmentRoutes(enrollmentTestRouter{admin})
 	request := func(handler http.Handler, method, path, code string, data []byte, secure bool) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, "http://example.test"+path, bytes.NewReader(data))

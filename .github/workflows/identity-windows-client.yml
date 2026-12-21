@@ -89,10 +89,13 @@ jobs:
               $global:GatelyAutoCalls++
               $p = $Body | ConvertFrom-Json
               if (@($p.PSObject.Properties).Count -ne 1 -or -not $p.csr) { throw 'Unexpected request fields' }
-              $requestFile = Join-Path $testDir 'auto.csr'
+              # Confirm the serialized API payload exactly matches the CSR on disk.
+              $requestFile = $csrFile
+              if ([string]$p.csr -cne (Get-Content -LiteralPath $requestFile -Raw)) { throw 'CSR JSON round trip differed from request' }
               $leafFile = Join-Path $testDir 'auto.crt'
-              Set-Content -Path $requestFile -Value $p.csr -Encoding ASCII
-              & $openssl x509 -req -in $requestFile -CA (Join-Path $testDir 'ca.crt') -CAkey (Join-Path $testDir 'ca.key') -CAcreateserial -out $leafFile -days 1 -sha256 -extfile (Join-Path $testDir 'client.ext') | Out-Host
+              & $openssl req -in $requestFile -inform PEM -noout -verify | Out-Host
+              if ($LASTEXITCODE -ne 0) { throw 'Native Auto CSR is invalid' }
+              & $openssl x509 -req -in $requestFile -inform PEM -CA (Join-Path $testDir 'ca.crt') -CAkey (Join-Path $testDir 'ca.key') -CAcreateserial -out $leafFile -days 1 -sha256 -extfile (Join-Path $testDir 'client.ext') | Out-Host
               if ($LASTEXITCODE -ne 0) { throw 'Test CA failed' }
               [pscustomobject]@{ certificate = (Get-Content -Raw $leafFile) }
           }
