@@ -226,7 +226,10 @@ if ($Mode -eq 'Auto') {
     Prepare-Request
     $CertificateFile = Join-Path $workDir 'issued-device.pem'
     if (-not (Test-Path -LiteralPath $CertificateFile -PathType Leaf)) {
-        $payload = @{ csr = (Get-Content -LiteralPath $csrFile -Raw) } | ConvertTo-Json -Compress
+        # Windows PowerShell 5.1 may serialize Get-Content's extended properties
+        # instead of a bare string. Read the PEM directly using .NET.
+        $csrText = [System.IO.File]::ReadAllText($csrFile, [Text.Encoding]::ASCII)
+        $payload = @{ csr = $csrText } | ConvertTo-Json -Compress
         $endpoint = $uri.GetLeftPart([UriPartial]::Authority) + '/api/webservice/public/identity/enroll'
         $oldProtocol = [Net.ServicePointManager]::SecurityProtocol
         try {
