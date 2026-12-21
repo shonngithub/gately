@@ -142,7 +142,18 @@ function Install-Certificate {
         }
         if (-not $clientAuth) { throw 'The certificate does not include the Client Authentication EKU.' }
         [System.IO.File]::WriteAllBytes($cerFile, $der)
-        Invoke-Certreq -Arguments @('-accept','-user','-q',$cerFile)
+        # The Gately client CA is intentionally not a Windows trusted root.
+        # Install only the supplied leaf through CertEnroll, requiring its
+        # outstanding request; do not add a CA to any Windows trust store.
+        $enrollment = New-Object -ComObject X509Enrollment.CX509Enrollment
+        try {
+            $enrollment.Initialize(1) # ContextUser
+            # AllowUntrustedCertificate | AllowUntrustedRoot; deliberately
+            # do not set AllowNoOutstandingRequest.
+            $enrollment.InstallResponse(6, [Convert]::ToBase64String($der), 1, '')
+        } finally {
+            [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($enrollment)
+        }
         $installed = Get-InstalledCertificate
         if ($null -eq $installed) {
             throw 'Certificate was not associated with a private key in CurrentUser\My. Keep the CSR and retry -Mode Accept.'
