@@ -4,7 +4,7 @@
 
 ## 构建与部署
 
-GitHub Actions 工作流 Identity preview 会执行前端构建和测试、Go vet、Go race test，再构建并启动 amd64 镜像进行健康检查，成功后推送 GHCR。identity-dev 是可变开发标签，验收请记录 identity-<完整提交SHA> 或镜像 digest。首次发布可能需要在 GitHub Packages 将镜像设置为公开。
+GitHub Actions 工作流 Identity preview 按上一次成功的预览流水线与当前提交之间的累计变更选择测试：Go 修改测试受影响的包和反向依赖（含测试依赖），翻译数据修改仅测试 i18n，前端修改测试前端，Windows 客户端或 Go 修改执行 Windows 注册测试。无法确定安全比较基准或遇到共享构建输入时回退全量；仅文档、CI 或 Windows 客户端修改不重新构建服务端镜像。服务端变更仍须构建并启动 amd64 镜像通过健康检查后才发布。手动运行 Identity preview 执行全量预览验证；草稿 PR 不重复执行正式 CI，转为 Ready for review 后恢复全量 CI。identity-dev 是可变开发标签，验收请记录 identity-<完整提交SHA> 或镜像 digest。首次发布可能需要在 GitHub Packages 将镜像设置为公开。
 
 ```sh
 mkdir -p data

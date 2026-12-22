@@ -7,29 +7,59 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: identity-preview-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      go_mode: ${{ steps.plan.outputs.go_mode }}
+      web: ${{ steps.plan.outputs.web }}
+      windows: ${{ steps.plan.outputs.windows }}
+      image: ${{ steps.plan.outputs.image }}
+      changed: ${{ steps.plan.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify CI planner
+        run: python3 -m unittest discover -s .github/scripts -p test_identity_preview_plan.py -v
+      - name: Plan changes since last successful preview
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/identity_preview_plan.py plan
   test:
+    needs: plan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
+        if: needs.plan.outputs.web == 'true' || needs.plan.outputs.go_mode == 'affected' || needs.plan.outputs.go_mode == 'full'
         with:
           package_json_file: web/package.json
       - uses: actions/setup-node@v4
+        if: needs.plan.outputs.web == 'true' || needs.plan.outputs.go_mode == 'affected' || needs.plan.outputs.go_mode == 'full'
         with:
           node-version: 24
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - uses: actions/setup-go@v5
+        if: needs.plan.outputs.go_mode != 'none'
         with:
           go-version-file: go.mod
-      - run: cd web && pnpm install --frozen-lockfile && pnpm build && pnpm test
+      - name: Build frontend (also required by Go embed)
+        if: needs.plan.outputs.web == 'true' || needs.plan.outputs.go_mode == 'affected' || needs.plan.outputs.go_mode == 'full'
+        run: cd web && pnpm install --frozen-lockfile && pnpm build
+      - name: Frontend tests
+        if: needs.plan.outputs.web == 'true'
+        run: cd web && pnpm test
       - name: Go format check
+        if: needs.plan.outputs.go_mode != 'none'
         run: |
           files="$(gofmt -l .)"
           if [ -n "$files" ]; then
@@ -37,13 +67,20 @@ jobs:
             gofmt -d .
             exit 1
           fi
-      - run: go vet ./...
-      - run: go test -race ./...
+      - name: Go vet and race tests (affected packages)
+        if: needs.plan.outputs.go_mode != 'none'
+        env:
+          GO_MODE: ${{ needs.plan.outputs.go_mode }}
+          CHANGED_JSON: ${{ needs.plan.outputs.changed }}
+        run: python3 .github/scripts/identity_preview_plan.py test
   windows-client:
+    needs: plan
+    if: needs.plan.outputs.windows == 'true'
     uses: ./.github/workflows/identity-windows-client.yml
   image:
-    if: github.ref == 'refs/heads/feature/identity-gateway-v1'
-    needs: [test, windows-client]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/feature/identity-gateway-v1' && needs.plan.result == 'success' && needs.test.result == 'success' && needs.plan.outputs.image == 'true' && (needs.windows-client.result == 'success' || (needs.windows-client.result == 'skipped' && needs.plan.outputs.windows == 'false')) }}
+    needs: [plan, test, windows-client]
     runs-on: ubuntu-latest
     permissions:
       contents: read
