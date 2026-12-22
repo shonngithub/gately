@@ -2,7 +2,8 @@
 .SYNOPSIS
     Prepare and install a Gately client certificate using the Windows user certificate store.
 .DESCRIPTION
-    Use -Mode Auto for one-time enrollment with a trusted Gately HTTPS server.
+    Run without arguments for one-time enrollment with a trusted Gately HTTPS server.
+    Explicit -Mode Auto is also supported.
     Manual Prepare/Accept/Register modes remain compatible with the CSR signing page.
     No OpenSSL, administrator password, certificate authority private key, or exported
     device private key is needed. Run as the same Windows user who will browse the service.
@@ -33,6 +34,17 @@ $ErrorActionPreference = 'Stop'
 
 if ($env:OS -ne 'Windows_NT') {
     throw 'Run this script on Windows.'
+}
+
+# A bare invocation is the recommended enrollment flow. Explicit -Mode or
+# legacy -DeviceId/-CertificateFile keep the manual signing workflow compatible.
+if (-not $PSBoundParameters.ContainsKey('Mode') -and
+    -not $PSBoundParameters.ContainsKey('DeviceId') -and
+    -not $PSBoundParameters.ContainsKey('CertificateFile')) {
+    $Mode = 'Auto'
+}
+if ($null -ne $EnrollmentCode -and $Mode -ne 'Auto') {
+    throw 'Use -Mode Auto with an enrollment code.'
 }
 
 $autoCode = $null

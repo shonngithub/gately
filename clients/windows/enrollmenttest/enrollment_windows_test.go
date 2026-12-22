@@ -151,19 +151,23 @@ func TestWindowsAutoEnrollment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := func(origin string) ([]byte, error) {
+	run := func(origin string, explicitMode bool) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
+		mode := ""
+		if explicitMode {
+			mode = " -Mode Auto"
+		}
 		cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
-			"$ErrorActionPreference='Stop'; & $env:GATELY_TEST_SCRIPT -Mode Auto -ServerUrl $env:GATELY_TEST_URL -EnrollmentCode (ConvertTo-SecureString $env:GATELY_TEST_CODE -AsPlainText -Force)")
+			"$ErrorActionPreference='Stop'; & $env:GATELY_TEST_SCRIPT"+mode+" -ServerUrl $env:GATELY_TEST_URL -EnrollmentCode (ConvertTo-SecureString $env:GATELY_TEST_CODE -AsPlainText -Force)")
 		cmd.Env = append(os.Environ(), "GATELY_TEST_SCRIPT="+script, "GATELY_TEST_URL="+origin, "GATELY_TEST_CODE="+inv.Code)
 		return cmd.CombinedOutput()
 	}
-	if out, err := run(strings.Replace(srv.URL, "https:", "http:", 1)); err == nil || calls.Load() != 0 {
+	if out, err := run(strings.Replace(srv.URL, "https:", "http:", 1), false); err == nil || calls.Load() != 0 {
 		t.Fatalf("insecure enrollment accepted: %s", out)
 	}
 	t.Log("running Auto registration against verified HTTPS")
-	if out, err := run(srv.URL); err != nil {
+	if out, err := run(srv.URL, false); err != nil {
 		t.Fatalf("native automatic enrollment: %v: %s", err, out)
 	} else {
 		t.Logf("automatic installation: %s", out)
@@ -180,7 +184,7 @@ func TestWindowsAutoEnrollment(t *testing.T) {
 	if out, err := verify.CombinedOutput(); err != nil {
 		t.Fatalf("verify installed key: %v: %s", err, out)
 	}
-	if out, err := run(srv.URL); err != nil || calls.Load() != 1 {
+	if out, err := run(srv.URL, true); err != nil || calls.Load() != 1 {
 		t.Fatalf("repeat automatic enrollment redeemed again: %v: %s", err, out)
 	}
 }
