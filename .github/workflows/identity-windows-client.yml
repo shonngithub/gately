@@ -1,0 +1,92 @@
+name: Identity Windows client
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'clients/windows/**'
+      - '.github/workflows/identity-windows-client.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-enrollment:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || github.head_ref != 'feature/identity-gateway-v1' || !github.event.pull_request.draft
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test native CSR, signing, installation and idempotency
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $script = (Resolve-Path .\clients\windows\register-device.ps1).Path
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { throw ($errors | Out-String) }
+
+          $device = "gately-ci-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $work = Join-Path (Join-Path $env:LOCALAPPDATA 'Gately\Enrollment') $device
+          & $script -Mode Prepare -DeviceId $device
+          $csr = Join-Path $work 'device.csr'
+          $firstHash = (Get-FileHash $csr -Algorithm SHA256).Hash
+          & $script -Mode Prepare -DeviceId $device
+          if ((Get-FileHash $csr -Algorithm SHA256).Hash -ne $firstHash) { throw 'Prepare changed pending CSR' }
+
+          $opensslCommand = Get-Command openssl.exe -ErrorAction SilentlyContinue
+          $openssl = if ($opensslCommand) { $opensslCommand.Source } else { Join-Path $env:ProgramFiles 'Git\usr\bin\openssl.exe' }
+          if (-not (Test-Path $openssl)) { throw 'OpenSSL required for test CA signing' }
+          $testDir = Join-Path $env:RUNNER_TEMP 'gately-test-ca'
+          New-Item -ItemType Directory -Path $testDir -Force | Out-Null
+          $caKey = Join-Path $testDir 'ca.key'
+          $caCert = Join-Path $testDir 'ca.crt'
+          $clientCert = Join-Path $testDir 'device.crt'
+          $ext = Join-Path $testDir 'client.ext'
+          @('basicConstraints=critical,CA:FALSE','keyUsage=critical,digitalSignature','extendedKeyUsage=clientAuth') | Set-Content -Path $ext -Encoding ASCII
+
+          function Require-Success { if ($LASTEXITCODE -ne 0) { throw "OpenSSL failed: $LASTEXITCODE" } }
+          & $openssl req -in $csr -noout -verify
+          Require-Success
+          & $openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 -subj '/CN=Gately CI CA' -keyout $caKey -out $caCert
+          Require-Success
+          & $openssl x509 -req -in $csr -CA $caCert -CAkey $caKey -CAcreateserial -out $clientCert -days 1 -sha256 -extfile $ext
+          Require-Success
+
+          & $script -Mode Accept -DeviceId $device -CertificateFile $clientCert
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $work 'device.cer'))
+          $installed = Get-Item ("Cert:\CurrentUser\My\" + $cert.Thumbprint)
+          if (-not $installed.HasPrivateKey) { throw 'Installed certificate has no private key' }
+          $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($installed)
+          if ($rsa -isnot [System.Security.Cryptography.RSACng]) { throw 'Expected CNG key' }
+          if ($rsa.Key.ExportPolicy -ne [System.Security.Cryptography.CngExportPolicies]::None) { throw 'Expected non-exportable key' }
+          & $script -Mode Register -DeviceId $device
+          if ((Get-FileHash $csr -Algorithm SHA256).Hash -ne $firstHash) { throw 'Register replaced installed CSR' }
+          $rsa.Dispose()
+          $cert.Dispose()
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test automatic enrollment over real loopback HTTPS
+        shell: powershell
+        run: go test -v -count=1 -timeout=3m ./clients/windows/enrollmenttest
+
+      - name: Build lightweight Windows client
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          $out = Join-Path $env:RUNNER_TEMP 'GatelyClient.exe'
+          & $csc /nologo /target:winexe /platform:anycpu /codepage:65001 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /resource:clients\windows\register-device.ps1,Gately.RegisterDevice "/out:$out" clients\windows\GatelyClient.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Windows client build failed' }
+          $test = Start-Process -FilePath $out -ArgumentList '--self-test' -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw 'Windows client self-test failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gately-windows-client
+          path: ${{ runner.temp }}/GatelyClient.exe
+          if-no-files-found: error

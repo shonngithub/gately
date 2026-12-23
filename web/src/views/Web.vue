@@ -21,11 +21,13 @@
         {{ sortMode ? t('groupSort.sortDone') : t('groupSort.sort') }}
       </el-button>
       <el-button :icon="FileInput" @click="nginxImport?.open()">{{ t('web.importNginx') }}</el-button>
+      <el-button :icon="ShieldCheck" @click="identityManager?.open()">身份与设备</el-button>
       <el-button :icon="SlidersHorizontal" @click="openSettings">{{ t('web.globalSettings') }}</el-button>
       <el-button :icon="Plus" @click="openListener()">{{ t('web.addListener') }}</el-button>
       <el-button type="primary" :icon="WandSparkles" data-testid="quick-site" @click="quickSite?.open()">{{ t('quickSite.button') }}</el-button>
     </PageHeader>
 
+    <IdentityManager ref="identityManager" :services="identityServices" />
     <ModuleBanner v-if="moduleOff" :title="t('web.moduleOffTitle')" :desc="t('web.moduleOffDesc')" :loading="enabling" @enable="enableModule" />
 
     <SortToolbar
@@ -72,6 +74,7 @@
           <span class="tags">
             <el-tag size="small" effect="plain" class="mono">{{ l.tls ? 'https' : 'http' }}://{{ hostPort(l) }}</el-tag>
             <el-tag v-if="listenerNetworkText(l)" size="small" type="info">{{ listenerNetworkText(l) }}</el-tag>
+             <el-tag v-if="l.identityClientCa?.trim()" size="small" type="success">{{ l.identityMode === 'mtls-or-knock' ? '设备证书 或 Web 敲门' : l.identityMode === 'mtls-and-knock' ? '设备证书 且 Web 敲门' : 'mTLS 设备认证' }}</el-tag>
             <el-tag v-if="l.tls && l.plainHttp" size="small" type="info">{{ plainHttpText(l.plainHttp) }}</el-tag>
             <el-tag v-if="l.httpPort" size="small" type="info" class="mono" :title="t('web.httpPort')">{{ httpPortText(l) }}</el-tag>
             <el-tag v-if="l.acceptProxyProtocol" size="small" type="info">{{ t('web.acceptProxyTag') }}</el-tag>
@@ -235,6 +238,7 @@
         </template>
         <template v-else #actions>
           <el-button text size="small" type="primary" :icon="Plus" @click="openSite(l)">{{ t('web.addSite') }}</el-button>
+           <el-button v-if="l.enable && l.running && l.tls && l.identityClientCa?.trim()" text size="small" type="primary" :icon="ShieldCheck" @click="identityManager?.open('listener:' + l.key)">注册 / 授权设备</el-button>
           <!-- 默认站点未配置时不在站点列表中显示，这里提供配置入口 -->
           <el-button v-if="!hasDefaultRow(l)" text size="small" :icon="Shield" @click="openDefaultSite(l)">{{ t('web.setDefaultSite') }}</el-button>
           <el-button text size="small" :icon="Pencil" @click="openListener(l)">{{ t('web.editListener') }}</el-button>
@@ -266,6 +270,30 @@
         <el-form-item label="HTTPS">
           <el-switch v-model="editingListener.tls" />
           <span class="help">{{ t('web.tlsHelp') }}</span>
+        </el-form-item>
+        <el-form-item v-if="editingListener.tls || editingListener.identityClientCa" label="mTLS 设备认证">
+          <div class="mtls-setup">
+            <el-tag :type="editingListener.identityClientCa?.trim() ? 'success' : 'info'">{{ editingListener.identityClientCa?.trim() ? '已配置客户端 CA' : '未启用' }}</el-tag>
+            <el-button type="primary" plain :loading="managedCaLoading" :disabled="!editingListener.tls || saving" @click="useManagedClientCA">使用网关客户端 CA</el-button>
+            <el-button v-if="editingListener.identityClientCa?.trim()" type="danger" plain :disabled="managedCaLoading || saving" @click="disableClientCA">关闭 mTLS</el-button>
+            <details>
+              <summary>手工指定 / 查看客户端 CA（高级）</summary>
+              <el-input v-model="editingListener.identityClientCa" type="textarea" :rows="3" placeholder="-----BEGIN CERTIFICATE-----" :disabled="managedCaLoading" />
+            </details>
+            <template v-if="editingListener.identityClientCa?.trim()">
+              <el-select :model-value="editingListener.identityMode || 'mtls'" @update:model-value="setIdentityMode">
+                <el-option value="mtls" label="仅设备证书（默认，严格）" />
+                <el-option value="mtls-or-knock" label="设备证书 或 Web 敲门（临时访问）" />
+                <el-option value="mtls-and-knock" label="设备证书 且 Web 敲门（双重验证）" />
+              </el-select>
+              <template v-if="editingListener.identityMode && editingListener.identityMode !== 'mtls'">
+                <div class="form-help">绑定 Web 敲门放行规则（请在独立认证入口配置同一规则）。</div>
+                <KnockSelect v-model="editingListener.identityKnockRule" />
+                <el-alert type="warning" :closable="false" title="Web 敲门按来源 IP 放行，同一出口 IP 的其他设备也可能获得访问；不等同设备身份。请保留应用自身登录。局域网地址不支持原有 Web 敲门放行。组合模式不支持 PROXY 协议。" />
+              </template>
+            </template>
+            <div class="form-help">使用网关 CA 自动创建或复用公开 CA。认证作用于此监听的所有站点；不能开启明文端口或 HTTP/3。已发送但未授权的证书不会回退到 Web 敲门。</div>
+          </div>
         </el-form-item>
         <el-form-item :label="t('common.enable')"><el-switch v-model="editingListener.enable" /></el-form-item>
         <!-- 常用的是地址、端口与 HTTPS，其余收在「高级设置」里；打开已有监听时有改动的高级项会自动展开 -->
@@ -364,7 +392,7 @@
       </el-form>
       <template #footer>
         <el-button @click="listenerVisible = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" :loading="saving" @click="saveListener">{{ t('common.save') }}</el-button>
+        <el-button type="primary" :loading="saving" :disabled="managedCaLoading" @click="saveListener">{{ t('common.save') }}</el-button>
       </template>
     </el-dialog>
 
@@ -495,6 +523,10 @@
               <el-checkbox v-model="site.webAuth" :disabled="forwardAuthOn">{{ t('web.webAuth') }}</el-checkbox>
               <el-checkbox v-model="site.basicAuth" :disabled="forwardAuthOn">{{ t('web.basicAuth') }}</el-checkbox>
               <el-checkbox v-model="forwardAuthOn" :disabled="site.webAuth || site.basicAuth">{{ t('web.forwardAuth') }}</el-checkbox>
+            </el-form-item>
+            <el-form-item v-if="!siteIsDefault" label="设备 Passkey">
+              <el-checkbox v-model="site.identityPasskey">必须使用已授权的 Passkey（15 分钟会话）</el-checkbox>
+              <div class="form-help">需要 HTTPS、精确域名、网页认证与共享用户，关闭基本认证、后台免认证、敲门及转发认证。</div>
             </el-form-item>
             <template v-if="forwardAuthOn">
               <el-form-item :label="t('web.forwardAuthUrl')" required>
@@ -811,6 +843,7 @@ import GroupHeader from '../components/GroupHeader.vue'
 import ConfigDirHint from '../components/ConfigDirHint.vue'
 import SortToolbar from '../components/SortToolbar.vue'
 import WebBatch from '../components/WebBatch.vue'
+import IdentityManager from '../components/IdentityManager.vue'
 import { crossListenerDrop, type MoveListener, type SiteRef } from '../siteMove'
 import GroupInput from '../components/GroupInput.vue'
 import { useGroupRename, useSortSelect } from '../composables/useGroupSort'
@@ -838,6 +871,7 @@ import SiteConns from '../components/SiteConns.vue'
 import SiteLogDialog from '../components/SiteLogDialog.vue'
 import SiteAccess, { type PathRule, type ShareLink } from '../components/SiteAccess.vue'
 import SiteKnock from '../components/SiteKnock.vue'
+import KnockSelect from '../components/KnockSelect.vue'
 import { emptyKnockGrant, type KnockGrant } from '../siteKnock'
 import StatusBadge, { type StatusType } from '../components/StatusBadge.vue'
 import LogCard from '../components/LogCard.vue'
@@ -909,6 +943,7 @@ interface Site {
   statusCode: number
   basicAuth: boolean
   webAuth: boolean
+  identityPasskey?: boolean
   // 同时接受全局设置中的共享用户（支持 TOTP 与单点登录）
   sharedUsers: boolean
   users: string[] | null
@@ -1000,6 +1035,9 @@ interface Listener {
   listenIp: string
   port: number
   tls: boolean
+  identityClientCa?: string
+  identityMode?: '' | 'mtls' | 'mtls-or-knock' | 'mtls-and-knock'
+  identityKnockRule?: string
   minTls: string
   http3: boolean
   // ECH 设置：keys 与 configList 只读，由服务端生成，保存时被忽略
@@ -1051,6 +1089,11 @@ const props = defineProps<{ dialogOnly?: boolean }>()
 const emit = defineEmits<{ saved: [] }>()
 const compact = useCompactView('web')
 const listeners = ref<ListenerView[]>([])
+const identityManager = ref<InstanceType<typeof IdentityManager>>()
+const identityServices = computed(() => listeners.value.flatMap((l) => [
+  { id: `listener:${l.key}`, name: `${l.name || 'HTTPS'} (端口 ${l.port})`, mtlsReady: !!(l.enable && l.running && l.tls && l.identityClientCa?.trim()) },
+  ...(l.sites ?? []).filter((s) => !!s.key).map((s) => ({ id: `site:${l.key}/${s.key}`, name: `${l.name || l.port} / ${s.name || s.domains.join(', ')}` })),
+]))
 // 每个监听下的站点列表可单独收起，状态按监听 key 持久化
 const { isCollapsed, setCollapsed, setAll, allCollapsed } = useCollapsed('web')
 const allListenersCollapsed = allCollapsed(() => listeners.value.map((l) => l.key))
@@ -1062,6 +1105,7 @@ const ipLists = ref<{ key: string; name: string; loaded: boolean }[]>([])
 const loading = ref(true)
 const saving = ref(false)
 const listenerVisible = ref(false)
+const managedCaLoading = ref(false)
 const editingListener = ref<Listener>(emptyListener())
 const siteVisible = ref(false)
 // panelOptions 为导航面板库，供导航面板类型的站点选择，也用于列表中显示面板名称
@@ -2060,7 +2104,50 @@ function stripShareLinks(s: Site): Site {
   return { ...s, shareLinks: [] }
 }
 
+async function useManagedClientCA() {
+  if (managedCaLoading.value || !editingListener.value.tls) return
+  const draft = editingListener.value
+  try {
+    await ElMessageBox.confirm('保存监听后，所有站点都将要求客户端证书和设备授权；未授权设备将无法访问。此操作会关闭额外 HTTP 端口、同端口明文 HTTP 和 HTTP/3，并将客户端 CA 设为网关 CA。服务端 HTTPS 证书不变。是否继续？', '配置 mTLS 设备认证', { type: 'warning' })
+  } catch { return }
+  if (!listenerVisible.value || editingListener.value !== draft || !draft.tls) return
+  managedCaLoading.value = true
+  try {
+    const result = await api.post<{ certificate: string }>('/api/webservice/identity/ca', {})
+    if (!listenerVisible.value || editingListener.value !== draft || !draft.tls) return
+    draft.identityClientCa = result.certificate
+    draft.httpPort = 0
+    draft.httpPortMode = ''
+    draft.plainHttp = ''
+    draft.http3 = false
+    if (draft.minTls !== '1.3') draft.minTls = '1.2'
+    ElMessage.success('已配置网关客户端 CA，请保存监听')
+  } catch (e) {
+    ElMessage.error(errorText(e))
+  } finally {
+    managedCaLoading.value = false
+  }
+}
+
+function setIdentityMode(mode: Listener['identityMode']) {
+  editingListener.value.identityMode = mode
+  if (!mode || mode === 'mtls') editingListener.value.identityKnockRule = ''
+  else editingListener.value.acceptProxyProtocol = false
+}
+async function disableClientCA() {
+  const draft = editingListener.value
+  try {
+    await ElMessageBox.confirm('保存后该监听不再要求客户端证书及设备服务授权。请确认其他认证已启用或该服务仅用于隔离测试。', '关闭 mTLS', { type: 'warning' })
+  } catch { return }
+  if (listenerVisible.value && editingListener.value === draft) {
+    draft.identityClientCa = ''
+    draft.identityMode = ''
+    draft.identityKnockRule = ''
+  }
+}
+
 async function saveListener() {
+  if (managedCaLoading.value) return
   if (!(await validateForm(listenerForm.value))) {
     return
   }
@@ -3049,4 +3136,7 @@ onMounted(async () => {
     margin-left: 0;
   }
 }
+.mtls-setup { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 100%; }
+.mtls-setup details, .mtls-setup .form-help { width: 100%; }
+.mtls-setup summary { cursor: pointer; color: var(--el-text-color-secondary); }
 </style>

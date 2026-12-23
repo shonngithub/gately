@@ -118,9 +118,10 @@ type Site struct {
 
 	// 认证：Users 每项为 用户名:密码（密码可为 bcrypt 哈希）。保存时明文转为 bcrypt 哈希，接口输出时密码为掩码，
 	// 提交掩码或留空表示沿用原密码（见 siteusers.go）；旧版本保存的明文照常可比较
-	BasicAuth bool     `json:"basicAuth"`
-	WebAuth   bool     `json:"webAuth"`
-	Users     []string `json:"users"`
+	BasicAuth       bool     `json:"basicAuth"`
+	WebAuth         bool     `json:"webAuth"`
+	IdentityPasskey bool     `json:"identityPasskey,omitempty"`
+	Users           []string `json:"users"`
 	// SharedUsers 为 true 时网页认证与基本认证也接受全局设置中的共享用户（支持 TOTP 与跨站单点登录）
 	SharedUsers bool `json:"sharedUsers"`
 	// OAuthUsers 为允许通过第三方登录访问的身份，格式 提供方key:标识（用户名、邮箱、稳定 ID 均可，行尾可用 " #" 加备注），提供方key:* 表示该提供方任意用户
@@ -240,6 +241,10 @@ type Listener struct {
 	ListenIP string `json:"listenIp"`
 	Port     int    `json:"port"`
 	TLS      bool   `json:"tls"`
+	// IdentityClientCA enables certificate-based access for every site on this listener.
+	IdentityClientCA  string `json:"identityClientCa,omitempty"`
+	IdentityMode      string `json:"identityMode,omitempty"`
+	IdentityKnockRule string `json:"identityKnockRule,omitempty"`
 	// MinTLS 为 1.0 / 1.1 / 1.2 / 1.3
 	MinTLS string `json:"minTls"`
 	// HTTP3 在同一端口号的 UDP 上同时提供 HTTP/3（QUIC），需要开启 HTTPS
@@ -413,6 +418,9 @@ func (l *Listener) Validate() error {
 	}
 	if l.Port < 1 || l.Port > 65535 {
 		return errors.New("监听端口无效")
+	}
+	if err := l.validateIdentityTLS(); err != nil {
+		return err
 	}
 	if l.HTTP3 && !l.TLS {
 		return errors.New("HTTP/3 需要同时开启 HTTPS")
