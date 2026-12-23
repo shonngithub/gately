@@ -141,6 +141,8 @@ var apiCatalog = map[string]epDoc{
 	"PUT /api/webservice/identity/ssh":                   {Summary: "保存并应用身份 SSH 代理服务配置", Desc: "请求体为 SSH services 配置数组。每项指定监听地址、后端目标、固定的后端主机公钥、连接数限制和设备账号映射；账号配置包含后端私钥文件名与精确允许执行的命令。保存时停止旧监听并按新配置启动，启动失败时不回退到旧授权。", Body: true},
 	"POST /api/webservice/identity/ssh/fingerprint":      {Summary: "计算 SSH 公钥身份指纹", Desc: "请求体 publicKey 为 OpenSSH 格式的公钥文本；返回 SHA256 指纹，用于登记设备 SSH 凭据。不接受私钥、SSH 证书或带强制命令等选项的 authorized_keys 条目。", Body: true},
 	"POST /api/webservice/identity/ssh/host-key":         {Summary: "读取身份 SSH 网关主机公钥", Desc: "返回网关 SSH 服务端公钥。客户端应通过可信渠道核对并固定该公钥，避免连接时遭受中间人攻击。"},
+	"POST /api/webservice/identity/ssh/backend-key":      {Summary: "生成身份 SSH 后端账号密钥", Desc: "生成独立的 Ed25519 后端密钥，私钥保存在网关，仅返回公钥与私钥文件名。"},
+	"POST /api/webservice/identity/ssh/test-backend":     {Summary: "测试身份 SSH 后端连接", Desc: "请求体指定 targetAddress、backendHostKey、backendUser 与 backendKeyFile。验证固定的后端主机公钥与账号认证，不执行命令。", Body: true},
 	"GET /api/webservice/settings":                       {Summary: "读取 Web 服务全局设置"},
 	"POST /api/webservice/panels/sunpanel":               {Summary: "转换 Sun-Panel 配置", Desc: "multipart 表单：`file` 为 Sun-Panel 导出的文件（1.x 的 `.sun-panel.json` 或 2.x 的 `.zip`，不超过 16 MB），`baseUrl` 可选，为 Sun-Panel 的访问地址，用于拼出上传图标的完整地址。返回转换得到的链接 `links`、图标统计 `icons` 与转换说明 `notes`（`kind` 为说明种类），不保存任何内容；把链接放进面板后按新增或修改面板保存。2.x 的 zip 带有图标文件时图标内联为 data:image。文件无法识别时返回 400。"},
 	"POST /api/webservice/panels/preview":                {Summary: "导航面板预览", Desc: "请求体 `{\"panel\": {...}, \"lan\": false}`：`panel` 为编辑中的面板（结构同新增面板，不必已保存），`lan` 为按内网地址预览。按访客页面的规则选择地址并展开变量（`{host}` 取管理后台的访问域名，STUN 变量取当前公网地址），返回 `{\"html\": \"...\"}`；预览页面不含脚本与搜索框，并以 meta 标签禁止脚本、只允许内联样式与图片。面板无效时返回 400，不保存任何内容。", Body: true},

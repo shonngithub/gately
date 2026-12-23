@@ -7,12 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/wangwanjie/gately/internal/config"
+	"github.com/wangwanjie/gately/internal/crud"
 	"github.com/wangwanjie/gately/internal/logbuf"
 	"github.com/wangwanjie/gately/internal/module"
 )
@@ -328,25 +327,25 @@ func TestSiteBatchSetUnknownWAF(t *testing.T) {
 	}
 }
 
-// 超大的站点或域名数组在去重之前就被拒绝，不会长时间占用 CPU。
+// 原始数组的数量上限必须在去重之前检查，重复的有效条目也不能绕过限制。
 func TestSiteBatchOversizedInput(t *testing.T) {
 	m := batchModule(t)
-	many := make([]SiteRef, 100000)
-	for i := range many {
-		many[i] = SiteRef{Listener: "l1", Site: strconv.Itoa(i)}
+	many := slices.Repeat([]SiteRef{{Listener: "l1", Site: "a"}}, crud.MaxBatch*2+1)
+	if code, _, body := m.batch(t, SiteBatchRequest{Sites: many, Action: BatchDisable}); code != http.StatusBadRequest || !strings.Contains(body, "一次最多操作") {
+		t.Fatalf("超大站点数组应因原始数量超限被拒绝: %d %s", code, body)
 	}
-	start := time.Now()
-	if code, _, _ := m.batch(t, SiteBatchRequest{Sites: many, Action: BatchDisable}); code != 400 {
-		t.Fatalf("超大站点数组应 400，实际 %d", code)
+	if !m.siteOf(t, "l1", "a").Enable {
+		t.Fatal("拒绝后不应修改站点")
 	}
-	domains := make([]string, 100000)
-	for i := range domains {
-		domains[i] = "d" + strconv.Itoa(i) + ".example.com"
+	if code, res, body := m.batch(t, SiteBatchRequest{Sites: many[:crud.MaxBatch*2], Action: BatchDisable}); code != http.StatusOK || res.Changed != 1 {
+		t.Fatalf("原始数量上限内的重复条目应去重后成功: %d %s", code, body)
 	}
+
+	domains := slices.Repeat([]string{"example.com"}, maxBatchDomains*2+1)
 	if _, err := normalizeBatchDomains(domains); err == nil {
-		t.Fatal("超大域名数组应被拒绝")
+		t.Fatal("超大域名数组应在去重之前被拒绝")
 	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Fatalf("拒绝超大输入耗时过长: %v", d)
+	if got, err := normalizeBatchDomains(domains[:maxBatchDomains*2]); err != nil || !slices.Equal(got, []string{"example.com"}) {
+		t.Fatalf("原始数量上限内的重复域名应成功去重: %v %v", got, err)
 	}
 }

@@ -7,6 +7,11 @@ class PlanTest(unittest.TestCase):
     def test_docs_and_ci(self):
         self.assertEqual(classify(["clients/README.md", ".github/workflows/identity-preview.yml", ".github/scripts/test_identity_preview_plan.py"]), dict(go_mode="none", web=False, windows=False, image=False))
 
+    def test_markdown_docs_do_not_expand_go_scope(self):
+        self.assertEqual(classify(["docs/identity-combined-access.md"]), dict(go_mode="none", web=False, windows=False, image=False))
+        self.assertEqual(classify(["docs/identity-combined-access.md", "internal/identity/mtls.go"]), dict(go_mode="affected", web=False, windows=True, image=True))
+        self.assertEqual(classify(["docs/runtime-config.json"]), FULL)
+
     def test_windows(self):
         self.assertEqual(classify(["clients/windows/register-device.ps1"]), dict(go_mode="none", web=False, windows=True, image=False))
 

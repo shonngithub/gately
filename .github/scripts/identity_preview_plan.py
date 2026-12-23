@@ -17,7 +17,8 @@ def classify(paths, full=False):
         return FULL.copy()
     plan = dict(go_mode="none", web=False, windows=False, image=False)
     for path in paths:
-        if path in DOCS or path in {".github/scripts/identity_preview_plan.py", ".github/scripts/test_identity_preview_plan.py"}:
+        if (path in DOCS or (path.startswith("docs/") and path.endswith(".md"))
+                or path in {".github/scripts/identity_preview_plan.py", ".github/scripts/test_identity_preview_plan.py"}):
             continue
         if path == ".github/workflows/identity-windows-client.yml" or path.startswith("clients/windows/"):
             plan["windows"] = True
