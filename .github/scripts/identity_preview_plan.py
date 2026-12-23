@@ -9,7 +9,7 @@ import sys
 FULL = dict(go_mode="full", web=True, windows=True, image=True)
 DOCS = {"README.md", "README_EN.md", "clients/README.md",
         "deploy/identity-preview/README.md", "deploy/identity-preview/compose.yml",
-        ".github/workflows/ci.yml", ".github/workflows/identity-preview.yml"}
+        ".github/workflows/ci.yml"}
 
 
 def classify(paths, full=False):

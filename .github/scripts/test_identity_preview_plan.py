@@ -5,7 +5,10 @@ from identity_preview_plan import classify, affected_packages, parse_packages, F
 
 class PlanTest(unittest.TestCase):
     def test_docs_and_ci(self):
-        self.assertEqual(classify(["clients/README.md", ".github/workflows/identity-preview.yml", ".github/scripts/test_identity_preview_plan.py"]), dict(go_mode="none", web=False, windows=False, image=False))
+        self.assertEqual(classify(["clients/README.md", ".github/scripts/test_identity_preview_plan.py"]), dict(go_mode="none", web=False, windows=False, image=False))
+
+    def test_preview_workflow_changes_rebuild_image(self):
+        self.assertEqual(classify([".github/workflows/identity-preview.yml"]), FULL)
 
     def test_markdown_docs_do_not_expand_go_scope(self):
         self.assertEqual(classify(["docs/identity-combined-access.md"]), dict(go_mode="none", web=False, windows=False, image=False))
