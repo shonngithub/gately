@@ -5,10 +5,12 @@ import (
 	"crypto/x509"
 	"errors"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/wangwanjie/gately/internal/httpx"
 	"github.com/wangwanjie/gately/internal/identity"
+	"github.com/wangwanjie/gately/internal/knockgate"
 	"github.com/wangwanjie/gately/internal/module"
 )
 
@@ -16,7 +18,22 @@ func (l Listener) validateIdentityTLS() error {
 	if err := l.validateIdentityWeb(); err != nil {
 		return err
 	}
+	switch l.IdentityMode {
+	case "", "mtls":
+		if l.IdentityKnockRule != "" {
+			return errors.New("Web knock rule requires a combined identity mode")
+		}
+	case "mtls-or-knock", "mtls-and-knock":
+		if l.IdentityClientCA == "" || l.IdentityKnockRule == "" || l.AcceptProxyProtocol {
+			return errors.New("combined identity requires client CA, Web knock rule and direct connections without PROXY protocol")
+		}
+	default:
+		return errors.New("unknown identity mode")
+	}
 	if l.IdentityClientCA == "" {
+		if l.IdentityMode != "" {
+			return errors.New("identity mode requires a client CA")
+		}
 		return nil
 	}
 	// Dedicated TLS listener only. Do not allow alternate plaintext paths,
@@ -44,6 +61,9 @@ func (l *listenerRunner) configureIdentityTLS(cfg *tls.Config) error {
 	}
 	cfg.ClientCAs = pool
 	cfg.ClientAuth = tls.RequireAndVerifyClientCert
+	if l.cfg.IdentityMode == "mtls-or-knock" {
+		cfg.ClientAuth = tls.VerifyClientCertIfGiven
+	}
 	// Require a new authenticated handshake instead of accepting resumed sessions.
 	cfg.SessionTicketsDisabled = true
 	return nil
@@ -56,7 +76,15 @@ func (l *listenerRunner) identityHandler() (http.Handler, error) {
 	if l.auth == nil || l.auth.identityRegistry == nil || l.cfg.Key == "" {
 		return nil, errors.New("identity registry or listener key unavailable")
 	}
-	return identity.RequireMTLS(l.auth.identityRegistry.Snapshot, "listener:"+l.cfg.Key, l), nil
+	mode, rule := l.cfg.IdentityMode, l.cfg.IdentityKnockRule
+	strict := identity.RequireMTLS(l.auth.identityRegistry.Snapshot, "listener:"+l.cfg.Key, l)
+	if mode == "" || mode == "mtls" {
+		return strict, nil
+	}
+	return identity.RequireCombinedMTLS(l.auth.identityRegistry.Snapshot, "listener:"+l.cfg.Key, mode, func(r *http.Request) bool {
+		addr, err := netip.ParseAddrPort(r.RemoteAddr)
+		return err == nil && knockgate.Default.AllowedWeb(addr.Addr(), rule)
+	}, l), nil
 }
 
 // Routes run under the existing authenticated module router.

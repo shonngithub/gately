@@ -32,7 +32,7 @@
           <el-button type="danger" plain @click="policy.credentials.splice(index, 1)">删除</el-button>
         </div>
         <el-divider>SSH 公钥指纹计算</el-divider>
-        <el-input v-model="publicKey" type="textarea" :rows="2" placeholder="ssh-ed25519 AAAA...（仅公钥）" />
+        <el-input v-model="publicKey" @input="fingerprintResult = ''" type="textarea" :rows="2" placeholder="ssh-ed25519 AAAA...（仅公钥）" />
         <el-button :disabled="busy || !publicKey" @click="fingerprint">计算 SHA256 指纹</el-button>
         <el-input v-if="fingerprintResult" :model-value="fingerprintResult" readonly />
       </el-tab-pane>
@@ -46,7 +46,7 @@
             <el-option v-for="method in methods" :key="method" :value="method" :label="method" />
           </el-select>
           <el-select v-model="g.serviceId" filterable allow-create default-first-option placeholder="服务 ID">
-            <el-option v-for="s in services.filter(s => serviceMatches(g.method, s.id))" :key="s.id" :value="s.id" :label="s.name + ' (' + s.id + ')'" />
+            <el-option v-for="s in grantServices.filter(s => serviceMatches(g.method, s.id))" :key="s.id" :value="s.id" :label="s.name + ' (' + s.id + ')'" />
           </el-select>
           <div class="grant-expiry">
             <el-date-picker :model-value="identityDate(g.expiresAt)" type="datetime" :clearable="false" placeholder="本地到期时间" @update:model-value="(v: unknown) => updateExpiry(g, v)" />
@@ -150,10 +150,52 @@
         <p>将公开 CA PEM 填入对应 HTTPS 监听器的 mTLS 客户端 CA；客户端证书与本机私钥配合使用。</p>
       </el-tab-pane>
       <el-tab-pane label="SSH 代理" name="ssh">
-        <el-button :disabled="busy" @click="getHostKey">查看网关 SSH 主机公钥</el-button>
-        <el-input v-if="hostKey" v-model="hostKey" type="textarea" :rows="2" readonly />
-        <p>配置 SSH 服务与设备对应的独立后端账号。后端私钥文件放在配置目录 identity-ssh-keys 下。仅允许精确匹配的 exec 命令；不支持 shell、PTY 或隧道。</p>
-        <el-input v-model="sshText" type="textarea" :rows="14" />
+        <div class="enrollment-actions">
+          <el-button type="primary" plain @click="addSSHService">添加 SSH 服务</el-button>
+          <el-button :disabled="busy" @click="getHostKey">查看网关 SSH 主机公钥</el-button>
+        </div>
+        <el-input v-if="hostKey" :model-value="hostKey" readonly type="textarea" :rows="2" />
+        <p class="form-hint">独立 SSH 监听；客户端使用设备公钥，网关使用独立后端账号密钥。仅允许精确匹配的 exec 命令，不支持交互 shell、PTY 或隧道。</p>
+        <div v-for="(svc, si) in sshConfig.services" :key="si" class="ssh-card">
+          <div class="ssh-heading"><strong>{{ svc.id || '新 SSH 服务' }}</strong><el-button type="danger" plain @click="sshConfig.services.splice(si, 1)">删除服务</el-button></div>
+          <el-form label-position="top">
+            <div class="ssh-grid">
+              <el-form-item label="服务 ID"><el-input v-model="svc.id" placeholder="git" /></el-form-item>
+              <el-form-item label="监听地址及端口"><el-input v-model="svc.listenAddress" placeholder="0.0.0.0:18957" /></el-form-item>
+              <el-form-item label="后端 SSH 地址及端口"><el-input v-model="svc.targetAddress" placeholder="192.168.0.121:22" /></el-form-item>
+              <el-form-item label="最大并发（0 = 默认 32）"><el-input-number v-model="svc.maxConnections" :min="0" :max="256" /></el-form-item>
+            </div>
+            <el-form-item label="后端 SSH 主机公钥（必须通过可信渠道核对）"><el-input v-model="svc.backendHostKey" type="textarea" :rows="2" placeholder="ssh-ed25519 AAAA..." /></el-form-item>
+            <div v-for="(acc, ai) in svc.accounts" :key="ai" class="ssh-account">
+              <div class="ssh-heading"><strong>设备与后端账号</strong><el-button type="danger" text @click="svc.accounts.splice(ai, 1)">删除账号</el-button></div>
+              <div class="ssh-grid">
+                <el-form-item label="设备"><el-select v-model="acc.deviceId" filterable><el-option v-for="d in activeDevices" :key="d.id" :value="d.id" :label="d.name || d.id" /></el-select></el-form-item>
+                <el-form-item label="连接网关的 SSH 用户"><el-input v-model="acc.loginUser" placeholder="git" /></el-form-item>
+                <el-form-item label="后端 SSH 用户"><el-input v-model="acc.backendUser" placeholder="git" /></el-form-item>
+                <el-form-item label="网关后端私钥文件名"><el-input v-model="acc.backendKeyFile" placeholder="backend-git.key" /></el-form-item>
+              </div>
+              <div class="enrollment-actions">
+                <el-button :disabled="busy" @click="generateBackendKey(acc)">生成后端密钥</el-button>
+                <el-button :disabled="busy || !acc.backendKeyFile || !svc.backendHostKey" @click="testBackend(svc, acc)">测试后端连接</el-button>
+              </div>
+              <el-input v-if="backendKeys[acc.backendKeyFile]" :model-value="backendKeys[acc.backendKeyFile]" type="textarea" :rows="2" readonly />
+              <div v-if="backendKeys[acc.backendKeyFile]" class="form-hint">将上述公钥添加到后端账号的 authorized_keys，私钥保留在网关。</div>
+              <el-form-item label="允许的精确命令（每条独立配置）">
+                <div v-for="(_, ci) in acc.allowedCommands" :key="ci" class="ssh-command">
+                  <el-input v-model="acc.allowedCommands[ci]" placeholder="git-upload-pack 'repo.git'" />
+                  <el-button type="danger" text @click="acc.allowedCommands.splice(ci, 1)">删除</el-button>
+                </div>
+                <el-button text type="primary" @click="acc.allowedCommands.push('')">添加命令</el-button>
+              </el-form-item>
+              <div class="enrollment-actions">
+                <el-input v-model="gitPath" placeholder="Git 仓库路径，如 repo.git" />
+                <el-button :disabled="!gitPath" @click="addGitCommands(acc, false)">Git 只读</el-button>
+                <el-button :disabled="!gitPath" @click="addGitCommands(acc, true)">Git 读写</el-button>
+              </div>
+            </div>
+            <el-button plain @click="addSSHAccount(svc)">添加设备账号</el-button>
+          </el-form>
+        </div>
         <el-button type="primary" :disabled="busy" @click="saveSSH">保存并重启 SSH 监听</el-button>
       </el-tab-pane>
     </el-tabs>
@@ -167,7 +209,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorText } from '../api'
 import { grantPresets, expiryAfter, identityDate, serviceMatches, prepareMTLSEnrollment, type IdentityMethod as Method, type IdentityGrant as Grant, type IdentityPolicy as Policy } from '../identityEnrollment'
 
@@ -249,7 +291,45 @@ function setPolicy(p: Policy) {
 }
 function clearInvitation() { issuedInvitation.value = null }
 const hostKey = ref('')
-const sshText = ref('{"services":[]}')
+interface SSHAccount { deviceId: string; loginUser: string; backendUser: string; backendKeyFile: string; allowedCommands: string[] }
+interface SSHService { id: string; listenAddress: string; targetAddress: string; backendHostKey: string; maxConnections: number; accounts: SSHAccount[] }
+interface SSHConfig { services: SSHService[] }
+const sshConfig = ref<SSHConfig>({ services: [] })
+const savedSSHServices = ref<{ id: string; name: string }[]>([])
+const grantServices = computed(() => [...props.services, ...savedSSHServices.value])
+const backendKeys = ref<Record<string, string>>({})
+const gitPath = ref('')
+function setSSH(config: SSHConfig) {
+  sshConfig.value = { services: (config.services ?? []).map(s => ({ ...s, accounts: (s.accounts ?? []).map(a => ({ ...a, allowedCommands: a.allowedCommands ?? [] })) })) }
+  savedSSHServices.value = sshConfig.value.services.map(s => ({ id: 'ssh:' + s.id, name: s.id + ' (' + s.listenAddress + ')' }))
+}
+function addSSHService() {
+  sshConfig.value.services.push({ id: '', listenAddress: '0.0.0.0:18957', targetAddress: '', backendHostKey: '', maxConnections: 0, accounts: [] })
+}
+function addSSHAccount(svc: SSHService) {
+  svc.accounts.push({ deviceId: '', loginUser: '', backendUser: '', backendKeyFile: '', allowedCommands: [] })
+}
+function addGitCommands(acc: SSHAccount, write: boolean) {
+  const path = gitPath.value.trim()
+  if (!/^[a-zA-Z0-9_./-]+$/.test(path) || path.startsWith('-')) { ElMessage.warning('请输入不含空格或特殊符号的仓库路径'); return }
+  const commands = ["git-upload-pack '" + path + "'"]
+  if (write) commands.push("git-receive-pack '" + path + "'")
+  acc.allowedCommands = Array.from(new Set([...acc.allowedCommands, ...commands]))
+}
+async function generateBackendKey(acc: SSHAccount) {
+  await task(async () => {
+    const key = await api.post<{ file: string; publicKey: string }>(base + '/ssh/backend-key', {})
+    acc.backendKeyFile = key.file
+    backendKeys.value[key.file] = key.publicKey
+    ElMessage.success('密钥已生成，请将公钥安装到后端账号')
+  })
+}
+async function testBackend(svc: SSHService, acc: SSHAccount) {
+  await task(async () => {
+    await api.post(base + '/ssh/test-backend', { targetAddress: svc.targetAddress, backendHostKey: svc.backendHostKey, backendUser: acc.backendUser, backendKeyFile: acc.backendKeyFile })
+    ElMessage.success('后端主机公钥验证与 SSH 账号认证成功')
+  })
+}
 function normalize(p: Policy): Policy {
   return { revision: p.revision, devices: p.devices ?? [], credentials: p.credentials ?? [], grants: p.grants ?? [] }
 }
@@ -264,14 +344,14 @@ async function reload(serviceId?: string) {
     const [p, settings, ssh, pending] = await Promise.all([
       api.get<Policy>(base + '/policy'),
       api.get<{ authUsers?: User[] }>('/api/webservice/settings'),
-      api.get<unknown>(base + '/ssh'),
+      api.get<SSHConfig>(base + '/ssh'),
       api.get<Invitation[]>(base + '/enrollment-invites'),
     ])
     setPolicy(p)
     invitations.value = pending
     clearInvitation()
     users.value = settings.authUsers ?? []
-    sshText.value = JSON.stringify(ssh, null, 2)
+    setSSH(ssh)
     resetQuick(serviceId)
   })
 }
@@ -369,14 +449,22 @@ async function getHostKey() {
   await task(async () => { hostKey.value = (await api.post<{ publicKey: string }>(base + '/ssh/host-key', {})).publicKey })
 }
 async function saveSSH() {
+  try { await ElMessageBox.confirm('保存会重启所有 SSH 代理监听，当前连接将断开。', '应用 SSH 配置', { type: 'warning' }) } catch { return }
   await task(async () => {
-    sshText.value = JSON.stringify(await api.put<unknown>(base + '/ssh', JSON.parse(sshText.value)), null, 2)
+    setSSH(await api.put<SSHConfig>(base + '/ssh', sshConfig.value))
     ElMessage.success('SSH 配置已应用')
   })
 }
 </script>
 
 <style scoped>
+.ssh-card, .ssh-account { border: 1px solid var(--el-border-color); border-radius: 8px; padding: 14px; margin: 14px 0; }
+.ssh-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.ssh-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 0 16px; }
+.ssh-grid .el-select { width: 100%; }
+.ssh-command { display: flex; gap: 8px; width: 100%; margin-bottom: 8px; }
+.el-tab-pane > .el-input, .el-tab-pane > .el-button, .el-tab-pane > p { margin: 8px 0; }
+@media (max-width: 700px) { .ssh-grid { grid-template-columns: 1fr; } }
 .identity-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto auto; align-items: center; gap: 8px; margin: 12px 0; }
 .enrollment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
 .enrollment-actions .el-select { min-width: 200px; flex: 1; }

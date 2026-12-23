@@ -475,7 +475,8 @@ func (t *siteTable) retire(next *siteTable) {
 func sameSocket(a, b Listener) bool {
 	return a.Network == b.Network && a.ListenIP == b.ListenIP && a.Port == b.Port && a.TLS == b.TLS &&
 		a.PlainHTTP == b.PlainHTTP && a.MinTLS == b.MinTLS && a.HTTP3 == b.HTTP3 && a.AcceptProxyProtocol == b.AcceptProxyProtocol &&
-		a.HTTPPort == b.HTTPPort && a.HTTPPortMode == b.HTTPPortMode && a.IdentityClientCA == b.IdentityClientCA
+		a.HTTPPort == b.HTTPPort && a.HTTPPortMode == b.HTTPPortMode && a.IdentityClientCA == b.IdentityClientCA &&
+		a.IdentityMode == b.IdentityMode && a.IdentityKnockRule == b.IdentityKnockRule
 }
 
 // reload 在不关闭监听的情况下替换站点表：新请求立即使用新配置，已建立的连接（含 WebSocket）保持不断。

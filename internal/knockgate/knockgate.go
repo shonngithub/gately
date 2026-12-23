@@ -121,10 +121,11 @@ type grantKey struct {
 }
 
 type grantInfo struct {
-	until  time.Time
-	source string
-	owner  Owner
-	addrs  []netip.Addr
+	until    time.Time
+	webUntil time.Time
+	source   string
+	owner    Owner
+	addrs    []netip.Addr
 }
 
 // Default 是进程共享的登记表。
@@ -259,7 +260,7 @@ func (r *Registry) allowWeb(p netip.Prefix, rule string, until time.Time, o Owne
 		return ErrRuleDisabled
 	}
 	k := grantKey{p, rule}
-	info := grantInfo{until: until, source: SourceWeb, owner: o}
+	info := grantInfo{until: until, webUntil: until, source: SourceWeb, owner: o}
 	if seen.IsValid() {
 		info.addrs = []netip.Addr{seen}
 	}
@@ -361,6 +362,15 @@ func (r *Registry) deleteLocked(k grantKey) {
 
 // Allowed 判断 addr 当前是否持有 rule 的有效授权（单个地址的授权，或包含该地址的 IPv6 网段授权）。
 func (r *Registry) Allowed(addr netip.Addr, rule string) bool {
+	return r.allowed(addr, rule, false)
+}
+
+// AllowedWeb accepts only an active Web-login grant on an enabled rule.
+func (r *Registry) AllowedWeb(addr netip.Addr, rule string) bool {
+	return r.allowed(addr, rule, true)
+}
+
+func (r *Registry) allowed(addr netip.Addr, rule string, webOnly bool) bool {
 	if rule == "" || !addr.IsValid() {
 		return false
 	}
@@ -368,7 +378,10 @@ func (r *Registry) Allowed(addr netip.Addr, rule string) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	now := r.now()
-	if info, ok := r.grants[grantKey{singlePrefix(addr), rule}]; ok && now.Before(info.until) {
+	if webOnly && !r.ruleEnabledLocked(rule) {
+		return false
+	}
+	if info, ok := r.grants[grantKey{singlePrefix(addr), rule}]; ok && now.Before(info.until) && (!webOnly || (info.source == SourceWeb && now.Before(info.webUntil))) {
 		return true
 	}
 	if !addr.Is6() {
@@ -379,7 +392,7 @@ func (r *Registry) Allowed(addr netip.Addr, rule string) bool {
 		if err != nil {
 			continue
 		}
-		if info, ok := r.grants[grantKey{p, rule}]; ok && now.Before(info.until) {
+		if info, ok := r.grants[grantKey{p, rule}]; ok && now.Before(info.until) && (!webOnly || (info.source == SourceWeb && now.Before(info.webUntil))) {
 			return true
 		}
 	}
@@ -593,4 +606,16 @@ func (r *Registry) Protected(proto string, port int) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return slices.Contains(r.protected, proto+"/"+strconv.Itoa(port))
+}
+
+// RemainingWeb excludes any extension obtained through SPA.
+func (r *Registry) RemainingWeb(p netip.Prefix, rule string) time.Duration {
+	p = normPrefix(p)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	info := r.grants[grantKey{p, rule}]
+	if !r.ruleEnabledLocked(rule) || info.source != SourceWeb {
+		return 0
+	}
+	return max(0, info.webUntil.Sub(r.now()))
 }

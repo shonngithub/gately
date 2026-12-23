@@ -74,3 +74,19 @@ jobs:
       - name: Test automatic enrollment over real loopback HTTPS
         shell: powershell
         run: go test -v -count=1 -timeout=3m ./clients/windows/enrollmenttest
+
+      - name: Build lightweight Windows client
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          $out = Join-Path $env:RUNNER_TEMP 'GatelyClient.exe'
+          & $csc /nologo /target:winexe /platform:anycpu /codepage:65001 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /resource:clients\windows\register-device.ps1,Gately.RegisterDevice "/out:$out" clients\windows\GatelyClient.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Windows client build failed' }
+          $test = Start-Process -FilePath $out -ArgumentList '--self-test' -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw 'Windows client self-test failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gately-windows-client
+          path: ${{ runner.temp }}/GatelyClient.exe
+          if-no-files-found: error

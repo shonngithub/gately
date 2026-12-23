@@ -120,3 +120,32 @@ func TestAllowSPAOwner(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowedWebIndependentExpiry(t *testing.T) {
+	r := New()
+	now := time.Unix(1000, 0)
+	r.SetClock(func() time.Time { return now })
+	r.SetRules([]Rule{{Key: "web", Enable: true}, {Key: "other", Enable: true}})
+	a := netip.MustParseAddr("203.0.113.1")
+	if err := r.Allow(a, "web", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if r.AllowedWeb(a, "web") {
+		t.Fatal("SPA unexpectedly satisfied Web-only rule")
+	}
+	if err := r.AllowWeb(netip.PrefixFrom(a, 32), "web", now.Add(time.Minute), Owner{User: "u", Site: "l/s"}, a); err != nil {
+		t.Fatal(err)
+	}
+	if !r.AllowedWeb(a, "web") || r.AllowedWeb(a, "other") {
+		t.Fatal("incorrect Web authorization")
+	}
+	r.SetRules([]Rule{{Key: "web", Enable: false}})
+	if r.AllowedWeb(a, "web") {
+		t.Fatal("disabled rule accepted")
+	}
+	r.SetRules([]Rule{{Key: "web", Enable: true}})
+	now = now.Add(2 * time.Minute)
+	if !r.Allowed(a, "web") || r.AllowedWeb(a, "web") {
+		t.Fatal("SPA deadline extended Web-only access")
+	}
+}

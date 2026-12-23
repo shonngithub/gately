@@ -242,7 +242,9 @@ type Listener struct {
 	Port     int    `json:"port"`
 	TLS      bool   `json:"tls"`
 	// IdentityClientCA enables certificate-based access for every site on this listener.
-	IdentityClientCA string `json:"identityClientCa,omitempty"`
+	IdentityClientCA  string `json:"identityClientCa,omitempty"`
+	IdentityMode      string `json:"identityMode,omitempty"`
+	IdentityKnockRule string `json:"identityKnockRule,omitempty"`
 	// MinTLS 为 1.0 / 1.1 / 1.2 / 1.3
 	MinTLS string `json:"minTls"`
 	// HTTP3 在同一端口号的 UDP 上同时提供 HTTP/3（QUIC），需要开启 HTTPS

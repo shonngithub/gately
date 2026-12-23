@@ -303,7 +303,7 @@ func (h *siteHandler) grantKnockPrefix(r *http.Request, p netip.Prefix, names []
 	seen := clientAddr(r).Addr()
 	// 地址记录已满时同样按续期间隔节流：同一网段轮换超过上限个地址时，不必每个请求都改写授权并同步防火墙
 	rem, known, full := knockgate.Default.Lookup(p, g.Rule, seen)
-	if (known || full) && rem > dur-knockRenewEvery {
+	if (known || full) && knockgate.Default.RemainingWeb(p, g.Rule) > dur-knockRenewEvery {
 		return p, false, nil
 	}
 	o := knockgate.Owner{User: user, Site: h.knockSiteID(), SiteName: siteLabel(h.site),

@@ -1,8 +1,10 @@
 package webservice
 
 import (
+	"context"
 	"net/http"
 	"path/filepath"
+	"time"
 
 	"github.com/wangwanjie/gately/internal/httpx"
 	"github.com/wangwanjie/gately/internal/identity"
@@ -34,6 +36,37 @@ func (m *Module) startIdentitySSHLocked() error {
 }
 
 func (m *Module) registerIdentitySSHRoutes(r module.Router) {
+	probeSlots := make(chan struct{}, 4)
+	r.HandleFunc("POST /identity/ssh/backend-key", func(w http.ResponseWriter, req *http.Request) {
+		key, err := identity.GenerateSSHBackendKey(filepath.Join(m.store.Dir(), "identity-ssh-keys"))
+		if err != nil {
+			http.Error(w, "Backend key generation failed", http.StatusInternalServerError)
+			return
+		}
+		m.logs.Logger("").Infof("Identity SSH backend key generated: %s", key.File)
+		httpx.OK(w, key)
+	})
+	r.HandleFunc("POST /identity/ssh/test-backend", func(w http.ResponseWriter, req *http.Request) {
+		var input identity.SSHBackendProbe
+		if err := httpx.ReadJSON(req, &input); err != nil {
+			http.Error(w, "Invalid backend probe", http.StatusBadRequest)
+			return
+		}
+		select {
+		case probeSlots <- struct{}{}:
+			defer func() { <-probeSlots }()
+		default:
+			http.Error(w, "Too many backend probes", http.StatusTooManyRequests)
+			return
+		}
+		ctx, cancel := context.WithTimeout(req.Context(), 20*time.Second)
+		defer cancel()
+		if err := identity.ProbeSSHBackend(ctx, filepath.Join(m.store.Dir(), "identity-ssh-keys"), input); err != nil {
+			http.Error(w, "Backend SSH connection or authentication failed; check address, pinned host key, user and key file", http.StatusBadRequest)
+			return
+		}
+		httpx.OK(w, map[string]bool{"ok": true})
+	})
 	r.HandleFunc("GET /identity/ssh", func(w http.ResponseWriter, req *http.Request) {
 		m.mu.Lock()
 		defer m.mu.Unlock()

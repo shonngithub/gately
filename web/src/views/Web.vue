@@ -74,7 +74,7 @@
           <span class="tags">
             <el-tag size="small" effect="plain" class="mono">{{ l.tls ? 'https' : 'http' }}://{{ hostPort(l) }}</el-tag>
             <el-tag v-if="listenerNetworkText(l)" size="small" type="info">{{ listenerNetworkText(l) }}</el-tag>
-             <el-tag v-if="l.identityClientCa?.trim()" size="small" type="success">mTLS 设备认证</el-tag>
+             <el-tag v-if="l.identityClientCa?.trim()" size="small" type="success">{{ l.identityMode === 'mtls-or-knock' ? '设备证书 或 Web 敲门' : l.identityMode === 'mtls-and-knock' ? '设备证书 且 Web 敲门' : 'mTLS 设备认证' }}</el-tag>
             <el-tag v-if="l.tls && l.plainHttp" size="small" type="info">{{ plainHttpText(l.plainHttp) }}</el-tag>
             <el-tag v-if="l.httpPort" size="small" type="info" class="mono" :title="t('web.httpPort')">{{ httpPortText(l) }}</el-tag>
             <el-tag v-if="l.acceptProxyProtocol" size="small" type="info">{{ t('web.acceptProxyTag') }}</el-tag>
@@ -280,7 +280,19 @@
               <summary>手工指定 / 查看客户端 CA（高级）</summary>
               <el-input v-model="editingListener.identityClientCa" type="textarea" :rows="3" placeholder="-----BEGIN CERTIFICATE-----" :disabled="managedCaLoading" />
             </details>
-            <div class="form-help">使用网关 CA 自动创建或复用公开 CA，无需复制 PEM。保存后此监听的所有站点都要求客户端证书与设备授权；不能同时开启明文端口或 HTTP/3。</div>
+            <template v-if="editingListener.identityClientCa?.trim()">
+              <el-select :model-value="editingListener.identityMode || 'mtls'" @update:model-value="setIdentityMode">
+                <el-option value="mtls" label="仅设备证书（默认，严格）" />
+                <el-option value="mtls-or-knock" label="设备证书 或 Web 敲门（临时访问）" />
+                <el-option value="mtls-and-knock" label="设备证书 且 Web 敲门（双重验证）" />
+              </el-select>
+              <template v-if="editingListener.identityMode && editingListener.identityMode !== 'mtls'">
+                <div class="form-help">绑定 Web 敲门放行规则（请在独立认证入口配置同一规则）。</div>
+                <KnockSelect v-model="editingListener.identityKnockRule" />
+                <el-alert type="warning" :closable="false" title="Web 敲门按来源 IP 放行，同一出口 IP 的其他设备也可能获得访问；不等同设备身份。请保留应用自身登录。局域网地址不支持原有 Web 敲门放行。组合模式不支持 PROXY 协议。" />
+              </template>
+            </template>
+            <div class="form-help">使用网关 CA 自动创建或复用公开 CA。认证作用于此监听的所有站点；不能开启明文端口或 HTTP/3。已发送但未授权的证书不会回退到 Web 敲门。</div>
           </div>
         </el-form-item>
         <el-form-item :label="t('common.enable')"><el-switch v-model="editingListener.enable" /></el-form-item>
@@ -859,6 +871,7 @@ import SiteConns from '../components/SiteConns.vue'
 import SiteLogDialog from '../components/SiteLogDialog.vue'
 import SiteAccess, { type PathRule, type ShareLink } from '../components/SiteAccess.vue'
 import SiteKnock from '../components/SiteKnock.vue'
+import KnockSelect from '../components/KnockSelect.vue'
 import { emptyKnockGrant, type KnockGrant } from '../siteKnock'
 import StatusBadge, { type StatusType } from '../components/StatusBadge.vue'
 import LogCard from '../components/LogCard.vue'
@@ -1023,6 +1036,8 @@ interface Listener {
   port: number
   tls: boolean
   identityClientCa?: string
+  identityMode?: '' | 'mtls' | 'mtls-or-knock' | 'mtls-and-knock'
+  identityKnockRule?: string
   minTls: string
   http3: boolean
   // ECH 设置：keys 与 configList 只读，由服务端生成，保存时被忽略
@@ -2114,12 +2129,21 @@ async function useManagedClientCA() {
   }
 }
 
+function setIdentityMode(mode: Listener['identityMode']) {
+  editingListener.value.identityMode = mode
+  if (!mode || mode === 'mtls') editingListener.value.identityKnockRule = ''
+  else editingListener.value.acceptProxyProtocol = false
+}
 async function disableClientCA() {
   const draft = editingListener.value
   try {
     await ElMessageBox.confirm('保存后该监听不再要求客户端证书及设备服务授权。请确认其他认证已启用或该服务仅用于隔离测试。', '关闭 mTLS', { type: 'warning' })
   } catch { return }
-  if (listenerVisible.value && editingListener.value === draft) draft.identityClientCa = ''
+  if (listenerVisible.value && editingListener.value === draft) {
+    draft.identityClientCa = ''
+    draft.identityMode = ''
+    draft.identityKnockRule = ''
+  }
 }
 
 async function saveListener() {

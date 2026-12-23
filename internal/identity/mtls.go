@@ -46,3 +46,25 @@ func RequireMTLS(snapshot func() Policy, service string, next http.Handler) http
 		next.ServeHTTP(w, r)
 	})
 }
+
+// RequireCombinedMTLS evaluates both the current policy and the current Web
+// grant for every request. An explicitly presented but unauthorized certificate
+// never falls back to an IP grant.
+func RequireCombinedMTLS(snapshot func() Policy, service, mode string, webAllowed func(*http.Request) bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if snapshot != nil && webAllowed != nil && next != nil && r.TLS != nil && r.TLS.HandshakeComplete {
+			if len(r.TLS.PeerCertificates) == 0 {
+				if mode == "mtls-or-knock" && webAllowed(r) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			} else if _, err := snapshot().AuthorizeTLS(r.TLS, service, time.Now()); err == nil {
+				if mode == "mtls-or-knock" || (mode == "mtls-and-knock" && webAllowed(r)) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+		}
+		http.Error(w, "Forbidden", http.StatusForbidden)
+	})
+}
